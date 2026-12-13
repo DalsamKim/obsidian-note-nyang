@@ -2,7 +2,7 @@
 
 [한국어 사용설명서](USER-GUIDE.ko.md)
 
-This guide covers creating notes in Markdown and PDFs and managing them in the right sidebar in NoteNyang 0.2.1.
+This guide covers creating notes in Markdown and PDFs and managing them in the right sidebar.
 
 ## Install and choose a language
 
@@ -50,7 +50,7 @@ The advanced tools use a PDF viewer integration designed for Obsidian 1.8.0 and 
 
 ## Find and manage notes
 
-**Current file** follows the active Markdown file or PDF page. If it has no notes, the sidebar keeps the last list and shows **Previous notes**. Choose **Entire vault** to search both types together. Select a specific document or use the pin icon to keep its notes in view. The list starts with **Newest first**. For PDFs, **Page order** is also available.
+**Current file** shows all notes in the active Markdown or PDF document. If it has no notes, the sidebar keeps the last list and shows **Previous notes**. Choose **Entire vault** to search both types together. Select a specific document or use the pin icon to keep its notes in view. The list starts with **Newest first**. For PDFs, **Page order** is also available.
 
 Click a card’s comment to edit it with autosave. Check multiple notes, then choose **Export** to copy them as a table or callouts, or add them to an existing note.
 
@@ -58,6 +58,14 @@ Click a card’s comment to edit it with autosave. Check multiple notes, then ch
 - **Search notes** matches comments, saved quotes, and source file paths within the current scope and status filter.
 - Use the card’s **Go to source** icon to open the Markdown source or the relevant PDF page. NoteNyang selects the Markdown passage when it can locate it.
 - Open a card’s **⋯** menu to **Resolve**, **Reopen**, or **Delete** it. To see a resolved note again, switch the filter to **Resolved** or **All**.
+
+### Group related notes
+
+Check the cards you want to group, choose **Group → New group**, and enter a name. The cards can be anywhere in the list. Switch to **Entire vault** to select notes from different documents.
+
+Open a group from its label on a card or from the **Note groups** folder icon next to search. To add a note later, open the card’s **⋯ → Add to group** menu. A note can belong to several groups.
+
+Use **⋯ → Remove from group** to remove a note from a group. Open the group and use **Note groups** to rename or disband it. Disbanding a group keeps its notes.
 
 ### What happens when you delete a capture note
 

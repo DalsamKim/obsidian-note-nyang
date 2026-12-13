@@ -1,4 +1,5 @@
-PDF Research Reader uses the PDF.js library supplied by Obsidian at runtime.
+NoteNyang includes PDF tool code adapted from PDF Research Reader 1.0.1. See LICENSE-PDF-Research-Reader for the MIT license and copyright notice.
+The tools use the built-in PDF viewer and PDF.js supplied by Obsidian at runtime. A separate PDF Research Reader installation is unnecessary.
 The scoped text-layer CSS and mobile-page viewport geometry are adapted from Mozilla PDF.js.
 Copyright Mozilla Foundation and contributors. Licensed under Apache-2.0.
 Source: https://github.com/mozilla/pdf.js

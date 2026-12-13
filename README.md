@@ -14,9 +14,11 @@ PDF를 열면 표시되는 고급 도구에서 색상 형광펜, 메모지, 손�
 
 ## 출처 및 라이선스
 
+NoteNyang 자체 변경분은 MIT 라이선스로 배포합니다. 아래에 표시한 원본 코드에는 각 프로젝트의 라이선스가 적용됩니다. [NoteNyang 라이선스](LICENSE)
+
 - **Siden**에서 마크다운과 PDF에 주석을 다는 기능과 작성한 주석을 사이드바에서 확인하는 기능을 가져왔습니다. [원본 저장소](https://github.com/giustto/siden) · [Siden MIT 라이선스](LICENSE-Siden)
 - **HiNote**에서 NoteNyang의 UI 구성을 가져왔습니다. [원본 저장소](https://github.com/CatMuse/HiNote) · [HiNote MIT 라이선스](LICENSE-HiNote)
-- **PDF Research Reader 1.0.1**에서 고급 PDF 도구를 가져와 NoteNyang에 연결했습니다. [MIT 라이선스](LICENSE-PDF-Research-Reader) · [PDF.js 관련 고지](THIRD-PARTY-NOTICES.txt)
+- **PDF Research Reader 1.0.1**의 고급 PDF 도구 코드를 NoteNyang에 맞게 수정했습니다. 이 도구는 Obsidian 내장 PDF 뷰어를 사용하며 PDF Research Reader를 별도로 설치할 필요가 없습니다. [MIT 라이선스](LICENSE-PDF-Research-Reader) · [PDF.js 관련 고지](THIRD-PARTY-NOTICES.txt)
 
 각 라이선스 파일에는 원본 프로젝트의 저작권 표시와 MIT 라이선스 전문이 들어 있습니다.
 
@@ -34,8 +36,10 @@ Open any PDF to use the advanced toolbar for per-annotation highlight colors, st
 
 ### Credits and licenses
 
+NoteNyang's own changes are distributed under the MIT License. The upstream code listed below is governed by its respective licenses. [NoteNyang license](LICENSE)
+
 - **Siden** is the source of the Markdown and PDF annotation features and the sidebar for reviewing saved annotations. [Upstream repository](https://github.com/giustto/siden) · [Siden MIT license](LICENSE-Siden)
 - **HiNote** is the source of the interface design used in NoteNyang. [Upstream repository](https://github.com/CatMuse/HiNote) · [HiNote MIT license](LICENSE-HiNote)
-- **PDF Research Reader 1.0.1** is the source of the advanced PDF tools adapted for NoteNyang. [MIT license](LICENSE-PDF-Research-Reader) · [PDF.js notices](THIRD-PARTY-NOTICES.txt)
+- **PDF Research Reader 1.0.1** provided the advanced PDF tool code adapted for NoteNyang. The tools use the built-in PDF viewer in Obsidian. Users can install NoteNyang on its own. [MIT license](LICENSE-PDF-Research-Reader) · [PDF.js notices](THIRD-PARTY-NOTICES.txt)
 
 Each license file preserves the upstream copyright notice and the full MIT license text.

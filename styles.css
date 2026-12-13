@@ -1222,6 +1222,59 @@ Source: https://github.com/mozilla/pdf.js
   color: var(--text-muted);
 }
 
+.notenyang-unified .rp-list-summary,
+.notenyang-unified .rp-card-groups {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.notenyang-unified .rp-list-summary {
+  justify-content: space-between;
+}
+
+.notenyang-unified .rp-card-groups {
+  flex-wrap: wrap;
+}
+
+.notenyang-unified :is(.rp-list-summary, .rp-card-groups, .rp-group-action, .rp-sidebar-action)[hidden] {
+  display: none;
+}
+
+.notenyang-unified .rp-list-header .rp-sidebar-action.is-active {
+  color: var(--text-accent);
+}
+
+.notenyang-unified .rp-list-summary .rp-group-action,
+.notenyang-unified .rp-card-groups .rp-group-chip {
+  min-height: 24px;
+  height: auto;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-m);
+  box-shadow: none;
+  background: var(--background-modifier-hover);
+  color: var(--text-accent);
+  font-size: var(--font-ui-smaller);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.notenyang-unified.rp-mobile :is(.rp-list-summary .rp-group-action, .rp-card-groups .rp-group-chip) {
+  min-height: 32px;
+}
+
+.rp-group-form label {
+  display: grid;
+  gap: 6px;
+}
+
+.rp-group-form .rp-actions {
+  margin-top: 12px;
+}
+
 .notenyang-unified .rp-list-scroller {
   padding-inline: 8px;
 }

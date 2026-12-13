@@ -453,10 +453,10 @@ function createMarkdownExtension(plugin) {
       eventHandlers: {
         click(event) {
           const target = event.target;
-          const highlight = target.closest("[data-notenyang-id]");
+          const highlight = target.closest(".notenyang-highlight[data-notenyang-id]");
           if (!highlight?.dataset.notenyangId) return false;
-          void plugin.activateAnnotation(highlight.dataset.notenyangId);
-          return true;
+          plugin.openMarkdownHighlight(event, highlight);
+          return false;
         }
       }
     }
@@ -958,7 +958,7 @@ function highlightOccurrence(root, annotation, plugin) {
     setMarkdownMarkColor(mark, annotation);
     mark.addEventListener(
       "click",
-      () => void plugin.activateAnnotation(annotation.id)
+      event => plugin.openMarkdownHighlight(event, mark)
     );
     range.surroundContents(mark);
     firstMark ??= mark;
@@ -1126,6 +1126,7 @@ const PDF_IMAGE_FOLDER = "NoteNyang 이미지";
 const LEGACY_CAPTURE_FOLDER = "NoteNyang 캡처";
 const PDF_IMAGE_SUBFOLDERS = Object.freeze({ capture: "캡처", drawing: "그리기" });
 var DEFAULT_SETTINGS = {
+  noteGroups: [],
   language: "auto",
   showHighlights: true,
   showMargins: true,
@@ -2839,6 +2840,15 @@ var NoteNyangPlugin = class extends import_obsidian7.Plugin {
       return width > 0 && height > 0;
     });
   }
+  openMarkdownHighlight(event, mark) {
+    if (event.defaultPrevented || event.button !== 0 || event.target.closest?.("a, button, input")) return;
+    const selection = mark.ownerDocument.getSelection();
+    if (selection && !selection.isCollapsed) return;
+    const id = mark.dataset.notenyangId;
+    if (this.pdfTools) this.pdfTools.openMarkdownPopover(id, mark, event.clientX, event.clientY);
+    else void this.activateAnnotation(id);
+  }
+
   async activateAnnotation(id, options) {
     const annotation = this.store.get(id);
     if (!annotation) return;
@@ -3585,7 +3595,7 @@ function createNoteNyangPdfTools(owner) {
     }
     class Session {
       constructor(reader) {
-        this.reader = reader; this.docId = reader.docId; this.strokes = C.clone(reader.plugin.store.get(this.docId)?.inkDrafts || []); this.removed = new Set(); this.dirty = false; this.input = 'pen'; this.width = 2.2; this.color = '#24292f'; this.gap = 18; this.pans = new Map();
+        this.reader = reader; this.docId = reader.docId; this.strokes = C.clone(reader.plugin.store.get(this.docId)?.inkDrafts || []); this.removed = new Set(); this.dirty = false; this.input = 'pen'; this.width = 1.2; this.color = '#24292f'; this.gap = 18; this.pans = new Map();
         const value = label => reader.inkToolbar.querySelector(`[aria-label="${label}"]`).value;
         this.input = value(LT("드로잉 입력", "Drawing input")); this.width = Number(value(LT("필기 두께", "Stroke width"))); this.color = value(LT("필기 색", "Ink color")); this.gap = Number(value(LT("드로잉 묶기 간격", "Stroke grouping distance")));
         this.tool = 'pen'; this.radius = 12; this.penButton = true; this.history = []; this.overrides = new Map();
@@ -4124,7 +4134,7 @@ function createNoteNyangPdfTools(owner) {
           body: a.comment, createdAt: a.createdAt, updatedAt: a.updatedAt,
           anchor: {
             kind: "pdf", page: a.anchors[0].page, rectangles: [], quote: { exact: a.text },
-            imagePath: a.image, readerPages: a.anchors.map(anchor => anchor.page), readerKind: a.kind, readerColor: a.color, printPage: C.pageLabel(doc, a)
+            imagePath: a.image, readerKind: a.kind, readerColor: a.color, printPage: C.pageLabel(doc, a)
           }
         });
       }
@@ -4409,24 +4419,26 @@ function createNoteNyangPdfTools(owner) {
   class AnnotationPopover {
     constructor(reader, { annotation, x, y, focus = false, transient = false }) {
       Object.assign(this, { reader, plugin: reader.plugin, docId: reader.docId, annotationId: annotation.id, x, y, transient, pointerInside: false, closed: false });
+      this.markdown = reader.markdown === true;
       const doc = reader.contentEl.ownerDocument;
       this.root = el(doc.body, 'div', 'rp-annotation-popover'); this.root.setAttribute('role', 'dialog'); this.root.setAttribute('aria-label', LT("노트 편집", "Edit note"));
       this.root.classList.toggle('rp-mobile-popover', this.plugin.isMobile);
       const tools = el(this.root, 'div', 'rp-popover-tools');
       this.drag = el(tools, 'span', 'rp-drag', '⠿'); this.drag.title = LT("노트로 끌어서 삽입", "Drag into a note"); this.drag.draggable = !!annotation;
-      this.drag.addEventListener('dragstart', event => { const a = this.annotation(); if (!a) { event.preventDefault(); return; } reader.dragging = true; this.plugin.startDrag(event, this.docId, a); });
+      this.drag.addEventListener('dragstart', event => { const a = this.annotation(); if (!a) { event.preventDefault(); return; } reader.dragging = true; if (this.markdown) event.dataTransfer?.setData('text/plain', formatAnnotationForDrag(a, owner.settings, this.plugin.app.vault.getName())); else this.plugin.startDrag(event, this.docId, a); });
       this.drag.addEventListener('dragend', () => { reader.dragging = false; this.close(); });
       const palette = el(tools, 'div', 'rp-palette'); this.colorButtons = new Map();
       for (const [id, color] of Object.entries(C.COLORS)) {
         const node = button(palette, '', async () => {
-          reader.setColor(id); const a = this.annotation(); if (!a) return;
-          if (a.color !== id) await this.plugin.store.patch(this.docId, a.id, { color: id });
+          const a = this.annotation(); if (!a) return;
+          if (this.markdown) await owner.store.update(a.id, { anchor: { ...a.anchor, markdownColor: id } });
+          else { reader.setColor(id); if (a.color !== id) await this.plugin.store.patch(this.docId, a.id, { color: id }); }
           this.sync();
         });
         node.style.backgroundColor = color.hex; node.title = color.label; node.setAttribute('aria-label', `${color.label}${LT(" 형광펜", " Highlight")}`); node.addEventListener('mousedown', event => event.preventDefault()); this.colorButtons.set(id, node);
       }
-      this.copyButton = iconButton(tools, 'copy', LT("노트 복사", "Copy note"), async () => { const a = this.annotation(); if (a) await this.plugin.copy(this.docId, [a]); });
-      if (this.plugin.isMobile) iconButton(tools, 'file-input', LT("노트를 노트에 추가", "Add note to note"), async () => { const a = this.annotation(); if (!a) return; await this.editor?.flush(); this.plugin.sendToNote(this.docId, [this.annotation() || a], this.plugin.settings.copyFormat); });
+      this.copyButton = iconButton(tools, 'copy', LT("노트 복사", "Copy note"), async () => { const a = this.annotation(); if (!a) return; if (this.markdown) { await this.editor?.flush(); await this.plugin.copyBatch([this.annotation() || a]); } else await this.plugin.copy(this.docId, [a]); });
+      if (this.plugin.isMobile) iconButton(tools, 'file-input', LT("노트를 노트에 추가", "Add note to note"), async () => { const a = this.annotation(); if (!a) return; await this.editor?.flush(); if (this.markdown) this.plugin.sendBatch([this.annotation() || a], this.plugin.settings.copyFormat); else this.plugin.sendToNote(this.docId, [this.annotation() || a], this.plugin.settings.copyFormat); });
       iconButton(tools, 'message-square-plus', LT("메모 추가", "Add a note"), () => this.editor?.input.focus());
       this.deleteButton = iconButton(tools, 'trash-2', annotation?.kind && annotation.kind !== 'highlight' ? LT("노트 삭제", "Delete note") : LT("형광펜 삭제", "Delete highlight"), () => this.remove(), 'rp-delete-button');
       iconButton(tools, 'x', LT("팝업 닫기", "Close popover"), () => this.close());
@@ -4442,24 +4454,37 @@ function createNoteNyangPdfTools(owner) {
       this.viewport?.addEventListener('resize', this.viewportChange); this.viewport?.addEventListener('scroll', this.viewportChange);
       if (focus) this.editor?.input.focus();
     }
-    annotation() { return this.plugin.store.get(this.docId)?.annotations.find(a => a.id === this.annotationId); }
+    annotation() { return this.markdown ? owner.store.get(this.annotationId) : this.plugin.store.get(this.docId)?.annotations.find(a => a.id === this.annotationId); }
     buildBody() {
       this.editor?.dispose(); this.originalEditor?.dispose(); this.body.replaceChildren();
       const a = this.annotation();
-      if (a) {
+      if (a && this.markdown) {
+        el(this.body, 'blockquote', 'rp-card-text', a.anchor.quote.exact);
+        this.editor = new InlineAnnotationField(this.plugin, null, a.id, 'comment', this.body, {
+          read: () => { const latest = this.annotation(); return latest && { comment: latest.body }; },
+          write: body => owner.store.update(a.id, { body })
+        });
+      } else if (a) {
         if (a.text || a.kind === 'highlight') this.originalEditor = new InlineAnnotationField(this.plugin, this.docId, a.id, 'text', this.body, { preview: true });
         if (a.image) { const image = el(this.body, 'img', 'rp-popover-image'); image.src = this.plugin.app.vault.adapter.getResourcePath(a.image); image.alt = a.kind === 'drawing' ? LT("드로잉", "Drawing") : LT("영역 캡처", "Area capture"); }
         this.editor = new InlineAnnotationField(this.plugin, this.docId, a.id, 'comment', this.body);
       }
     }
     sync() {
-      const a = this.annotation(), color = a?.color || this.reader.color;
+      const a = this.annotation(), color = this.markdown ? a?.anchor.markdownColor || owner.settings.markdownDefaultColor || "yellow" : a?.color || this.reader.color;
       for (const [id, node] of this.colorButtons) { node.classList.toggle('is-active', id === color); node.setAttribute('aria-pressed', String(id === color)); }
       this.drag.draggable = !!a; this.copyButton.disabled = !a;
       this.deleteButton.disabled = !a;
     }
     async remove() {
       const annotation = this.annotation(); if (!annotation) return;
+      if (this.markdown) {
+        await this.editor?.flush();
+        new ConfirmModal(this.plugin.app, owner.t("deleteTitle"), owner.t("deleteMessage"), owner.t("delete"), owner.t("cancel"), async () => {
+          try { await owner.store.delete(annotation.id); this.close(); } catch (error) { report(error); }
+        }).open();
+        return;
+      }
       this.editor?.cancel(); this.originalEditor?.cancel();
       await owner.store.delete(annotation.id);
       this.reader.contentEl.ownerDocument.defaultView.getSelection()?.removeAllRanges(); this.close();
@@ -4486,6 +4511,7 @@ function createNoteNyangPdfTools(owner) {
     close() {
       if (this.closed) return; this.closed = true; this.editor?.dispose(); this.originalEditor?.dispose(); this.unsubscribe?.(); this.observer?.disconnect(); this.viewport?.removeEventListener('resize', this.viewportChange); this.viewport?.removeEventListener('scroll', this.viewportChange); this.root.ownerDocument.removeEventListener('pointerdown', this.outside, true); this.root.remove();
       if (this.reader.annotationPopup === this) this.reader.annotationPopup = null;
+      if (this.plugin.markdownPopover === this) this.plugin.markdownPopover = null;
     }
   }
 
@@ -4807,7 +4833,23 @@ function createNoteNyangPdfTools(owner) {
       }
     }
 
+    openMarkdownPopover(id, mark, x, y) {
+      const annotation = owner.store.get(id);
+      if (annotation?.anchor.kind !== 'markdown') return;
+      this.markdownPopover?.close();
+      const rect = mark.getBoundingClientRect();
+      const reader = {
+        markdown: true, plugin: this, contentEl: mark,
+        scroller: mark.closest('.view-content') || mark,
+        schedulePopoverClose() {}
+      };
+      this.markdownPopover = new AnnotationPopover(reader, {
+        annotation, x: x || rect.left, y: y || rect.bottom
+      });
+    }
+
     close() {
+      this.markdownPopover?.close();
       this.running = false;
       this.removeDocumentEvents?.();
       this.unsubscribe?.();
@@ -4833,15 +4875,6 @@ function createNoteNyangPdfTools(owner) {
       }finally{this.undoing=false;}
     }
 
-    addExternalMenuItem(menu, file) { if (this.isMobile) return; menu.addItem(item => item.setTitle(LT("원본 PDF를 외부 앱으로 열기", "Open PDF in an external app")).setIcon('external-link').onClick(() => this.openExternal(file).catch(report))); }
-    async openExternal(file) {
-      if (this.isMobile) throw new Error(LT("외부 앱 열기는 PC에서 사용할 수 있습니다.", "Opening in an external app is available on desktop."));
-      if (!(file instanceof TFile) || file.extension.toLowerCase() !== 'pdf') throw new Error(LT("PDF 파일을 찾을 수 없습니다.", "Could not find the PDF file."));
-      const base = this.app.vault.adapter.getBasePath?.(); if (!base) throw new Error(LT("외부 앱 열기는 로컬 데스크톱 보관함에서 사용할 수 있습니다.", "Opening in an external app requires a local desktop vault."));
-      const path = require('node:path'), absolute = path.resolve(base, file.path), relative = path.relative(base, absolute);
-      if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error(LT("보관함 밖의 경로는 열 수 없습니다.", "The file must be inside the vault."));
-      const error = await require('electron').shell.openPath(absolute); if (error) throw new Error(error);
-    }
     async addPageNote(docId) {
       const reader = this.readerForDocument(docId); if (!reader?.pdf) throw new Error(LT("이 PDF를 먼저 열어 주세요.", "Open this PDF first."));
       const page = reader.pageNumber, pdfPage = await reader.pdf.getPage(page), box = pdfPage.view;
@@ -4854,7 +4887,6 @@ function createNoteNyangPdfTools(owner) {
     publishPage(reader) {
       if (reader.isEmbedded || reader.isDiagnostic) return;
       for (const { view } of this.app.workspace.getLeavesOfType(NOTENYANG_VIEW_TYPE)) {
-        if (this.activeReader() === reader) view.followPdfPage?.(reader);
         if (view.docId === reader.docId) view.updateOutlinePosition?.();
       }
     }
@@ -5076,6 +5108,56 @@ function createNoteNyangPdfTools(owner) {
     }
   }
 
+  class NoteGroupNameModal extends ResearchModal {
+    constructor(group, save) {
+      super(owner.app);
+      this.group = group;
+      this.saveGroup = save;
+    }
+
+    onOpen() {
+      const title = this.group ? LT("묶음 이름 바꾸기", "Rename group") : LT("새 묶음 만들기", "Create a note group");
+      el(this.contentEl, "h2", "", title);
+      const form = el(this.contentEl, "form", "rp-group-form");
+      const label = el(form, "label", "", LT("묶음 이름", "Group name"));
+      const input = el(label, "input");
+      input.type = "text";
+      input.value = this.group?.name || "";
+      input.required = true;
+      const actions = el(form, "div", "rp-actions");
+      button(actions, owner.t("cancel"), () => this.close());
+      const save = el(actions, "button", "mod-cta", owner.t("save"));
+      save.type = "submit";
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        const name = input.value.trim();
+        if (save.disabled || !name) return;
+        save.disabled = true;
+        try {
+          await this.saveGroup(name);
+          this.close();
+        } catch (error) {
+          report(error);
+        } finally {
+          save.disabled = false;
+        }
+      });
+      input.focus();
+      input.select();
+    }
+  }
+
+  function noteGroups(settings = owner.settings) {
+    return Array.isArray(settings.noteGroups) ? settings.noteGroups : [];
+  }
+
+  function assertGroupName(groups, name, exceptId) {
+    const key = value => value.normalize("NFC").toLocaleLowerCase();
+    if (groups.some(group => group.id !== exceptId && key(group.name) === key(name))) {
+      throw new Error(LT("같은 이름의 묶음이 이미 있습니다.", "A group with that name already exists."));
+    }
+  }
+
   class AnnotationListView extends NoteNyangSidebarView {
     constructor(leaf, pdfTools) {
       super(leaf, owner);
@@ -5083,6 +5165,7 @@ function createNoteNyangPdfTools(owner) {
       this.docId = null;
       this.filters = { order: "created", kind: "", color: "" };
       this.selected = new Set();
+      this.groupId = null;
       this.heightCache = new Map();
       this.listRevision = 0;
       this.tab = "annotations";
@@ -5091,7 +5174,7 @@ function createNoteNyangPdfTools(owner) {
     }
 
     getState() {
-      return { scope: this.viewScope, tab: this.tab, status: this.status, order: this.filters.order, followVersion: 1, lastNoteView: this.lastNoteView };
+      return { scope: this.viewScope, tab: this.tab, status: this.status, order: this.filters.order, followVersion: 1, lastNoteView: this.lastNoteView, groupId: this.groupId };
     }
 
     async setState(state, result) {
@@ -5101,6 +5184,7 @@ function createNoteNyangPdfTools(owner) {
       this.status = ["open", "resolved", "orphaned", "all"].includes(state.status) ? state.status : "open";
       this.filters.order = ["created", "updated", "page"].includes(state.order) ? state.order : "created";
       this.tab = state.tab === "outline" ? "outline" : "annotations";
+      this.groupId = typeof state.groupId === "string" ? state.groupId : null;
       await super.setState(state, result);
       this.refresh();
     }
@@ -5108,6 +5192,8 @@ function createNoteNyangPdfTools(owner) {
     async onOpen() {
       this.contentEl.replaceChildren();
       this.contentEl.classList.add("rp-annotations", "notenyang-unified");
+      this.markdownReadingPosition = new WeakMap();
+      this.registerDomEvent(this.contentEl.ownerDocument, "pointerup", event => this.trackMarkdownReadingPosition(event));
       this.contentEl.classList.toggle("rp-mobile", this.pdfTools.isMobile);
       const header = el(this.contentEl, "div", "rp-list-header");
       if (this.pdfTools.isMobile) {
@@ -5134,10 +5220,27 @@ function createNoteNyangPdfTools(owner) {
       this.searchEl.placeholder = owner.t("searchPlaceholder");
       this.searchEl.setAttribute("aria-label", owner.t("search"));
       this.filterButton = iconButton(this.filterControls, "list-filter", LT("필터와 정렬", "Filter and sort"), () => this.showFilterMenu(), "rp-sidebar-action");
+      this.groupsButton = iconButton(this.filterControls, "folder-open", LT("노트 묶음", "Note groups"), () => this.showGroupsMenu(), "rp-sidebar-action");
+      this.groupsButton.setAttribute("aria-haspopup", "menu");
       this.copyButton = iconButton(this.filterControls, "download", LT("내보내기", "Export"), () => this.copyMenu(), "rp-sidebar-action");
       this.filterButton.setAttribute("aria-haspopup", "menu");
       this.copyButton.setAttribute("aria-haspopup", "menu");
-      this.countEl = el(header, "div", "rp-list-count");
+      this.listSummary = el(header, "div", "rp-list-summary");
+      this.countEl = el(this.listSummary, "div", "rp-list-count");
+      this.groupSelectedButton = button(this.listSummary, LT("묶기", "Group"), () => {
+        const ids = this.items.filter(item => this.selected.has(item.id)).map(item => item.id);
+        const menu = new Menu().setUseNativeMenu(false);
+        this.addGroupActions(menu, ids);
+        if (this.activeGroup) {
+          const group = this.activeGroup;
+          menu.addSeparator();
+          menu.addItem(item => item.setTitle(LT("이 묶음에서 빼기", "Remove from this group")).setIcon("folder-minus").onClick(() =>
+            this.removeFromGroup(group.id, ids).catch(report)
+          ));
+        }
+        this.showToolbarMenu(menu, this.groupSelectedButton);
+      }, "rp-group-action");
+      this.groupSelectedButton.setAttribute("aria-haspopup", "menu");
       this.draftEl = el(this.contentEl, "div", "rp-unified-draft");
       this.scroller = el(this.contentEl, "div", "rp-list-scroller");
       this.scroller.tabIndex = 0;
@@ -5178,7 +5281,8 @@ function createNoteNyangPdfTools(owner) {
     }
 
     setScope(scope) {
-      if (this.viewScope === scope) return;
+      if (this.viewScope === scope && !this.groupId) return;
+      this.groupId = null;
       this.viewScope = scope;
       this.refresh(true);
       this.saveState();
@@ -5190,6 +5294,10 @@ function createNoteNyangPdfTools(owner) {
     }
 
     showScopeMenu() {
+      if (this.groupId) {
+        this.showGroupsMenu(this.scopeButton);
+        return;
+      }
       const menu = new Menu().setUseNativeMenu(false);
       const pinned = this.viewScope.startsWith("file:");
       const path = this.sourcePath();
@@ -5225,6 +5333,99 @@ function createNoteNyangPdfTools(owner) {
         }
       });
       this.showToolbarMenu(menu, this.scopeButton);
+    }
+
+    showGroup(id) {
+      if (this.groupId === id) return;
+      if (!this.groupId) this.notesQuery = this.query;
+      this.groupId = id;
+      this.searchEl.value = this.query = id ? "" : this.notesQuery || "";
+      this.refresh(true);
+      this.saveState();
+    }
+
+    showGroupsMenu(control = this.groupsButton) {
+      const menu = new Menu().setUseNativeMenu(false);
+      const current = this.activeGroup;
+      menu.addItem(item => item.setTitle(LT("일반 노트 목록", "Notes list")).setChecked(!current).onClick(() => this.showGroup(null)));
+      for (const group of noteGroups()) {
+        menu.addItem(item => item.setTitle(group.name).setIcon("folder").setChecked(group.id === this.groupId).onClick(() => this.showGroup(group.id)));
+      }
+      if (current) {
+        menu.addSeparator();
+        menu.addItem(item => item.setTitle(LT("묶음 이름 바꾸기", "Rename group")).setIcon("pencil").onClick(() => {
+          new NoteGroupNameModal(current, name => this.updateGroup(current.id, (group, groups) => {
+            assertGroupName(groups, name, group.id);
+            return { ...group, name };
+          })).open();
+        }));
+        menu.addItem(item => item.setTitle(LT("묶음 해제", "Disband group")).setIcon("folder-minus").onClick(() => {
+          new ConfirmModal(this.app, LT("묶음 해제", "Disband group"),
+            LT("“" + current.name + "” 묶음을 해제할까요? 안에 있는 노트는 그대로 남습니다.",
+              "Disband “" + current.name + "”? Its notes will be kept."),
+            LT("묶음 해제", "Disband"), owner.t("cancel"), () =>
+              this.updateGroup(current.id, () => null).then(() => {
+                if (this.groupId === current.id) this.showGroup(null);
+              }).catch(report)
+          ).open();
+        }));
+      }
+      if (!noteGroups().length) {
+        menu.addItem(item => item.setTitle(LT("노트를 체크한 뒤 ‘묶기’를 누르세요.", "Select notes, then choose Group.")).setDisabled(true));
+      }
+      this.showToolbarMenu(menu, control);
+    }
+
+    async updateGroup(id, change) {
+      await owner.updateSettings(settings => {
+        const groups = noteGroups(settings);
+        const current = groups.find(group => group.id === id);
+        if (!current) throw new Error(LT("이 묶음은 이미 해제되었습니다.", "This group has already been disbanded."));
+        const next = change(current, groups);
+        return { noteGroups: next ? groups.map(group => group === current ? next : group) : groups.filter(group => group !== current) };
+      });
+    }
+
+    addGroupActions(menu, ids) {
+      menu.addItem(item => item.setTitle(LT("새 묶음 만들기…", "New group…")).setIcon("folder-plus").onClick(() => {
+        new NoteGroupNameModal(null, async name => {
+          const group = { id: C.uid(), name, noteIds: [] };
+          await owner.updateSettings(settings => {
+            const groups = noteGroups(settings);
+            assertGroupName(groups, name);
+            group.noteIds = ids.filter(id => owner.store.get(id));
+            if (!group.noteIds.length) throw new Error(LT("선택한 노트를 찾을 수 없습니다.", "The selected notes could not be found."));
+            return { noteGroups: [...groups, group] };
+          });
+          this.finishGrouping(ids, group.name);
+        }).open();
+      }));
+      const groups = noteGroups().filter(group => ids.some(id => !group.noteIds.includes(id)));
+      if (groups.length) menu.addSeparator();
+      for (const group of groups) {
+        menu.addItem(item => item.setTitle(group.name).setIcon("folder").onClick(() =>
+          this.updateGroup(group.id, current => ({
+            ...current,
+            noteIds: [...new Set([...current.noteIds, ...ids.filter(id => owner.store.get(id))])]
+          })).then(() => this.finishGrouping(ids, group.name)).catch(report)
+        ));
+      }
+    }
+
+    finishGrouping(ids, name) {
+      for (const id of ids) this.selected.delete(id);
+      this.refresh();
+      new Notice(LT("“" + name + "” 묶음에 추가했습니다.", "Added to “" + name + "”."));
+    }
+
+    async removeFromGroup(groupId, ids) {
+      const removed = new Set(ids);
+      await this.updateGroup(groupId, group => ({
+        ...group,
+        noteIds: group.noteIds.filter(id => !removed.has(id))
+      }));
+      for (const id of ids) this.selected.delete(id);
+      this.refresh();
     }
 
     showFilterMenu() {
@@ -5311,58 +5512,41 @@ function createNoteNyangPdfTools(owner) {
     }
 
     cardData(annotation) {
-      return { ...annotation, text: annotation.anchor.quote?.exact || "", comment: annotation.body, image: annotation.anchor.imagePath };
+      const groups = (this.groupsByNote.get(annotation.id) || []).filter(group => group.id !== this.groupId);
+      return { ...annotation, groups, text: annotation.anchor.quote?.exact || "", comment: annotation.body, image: annotation.anchor.imagePath };
     }
 
-    pageForPath(path) {
-      const reader = this.pdfTools.activeReader();
-      const host = this.app.workspace.activeLeaf?.view;
-      const page = reader?.file?.path === path && !reader.closed ? reader.pageNumber
-        : host?.file?.path === path ? Native.binding(host)?.engine.currentPageNumber : null;
-      return Number.isInteger(page) ? page : null;
-    }
-
-    recordsForTarget(target) {
-      if (!target?.path) return [];
-      const records = owner.store.forSource(target.path);
-      if (!target.page) return records;
-      const pageNotes = records.filter(note => note.anchor.kind === "pdf" &&
-        (note.anchor.readerPages?.includes(target.page) || note.anchor.page === target.page));
-      return [...pageNotes, ...records.filter(note => note.anchor.kind === "document")];
-    }
-
-    notesForCurrentView(path, pdf) {
-      const target = this.revealTarget || { path, page: pdf ? this.pageForPath(path) : null };
-      const retained = this.recordsForTarget(this.lastNoteView);
-      const awaitingPage = pdf && !target.page && !this.revealTarget && owner.settings.autoPdfTools;
-      const current = awaitingPage && retained.length ? [] : this.recordsForTarget(target);
+    notesForCurrentView(path) {
+      const target = this.revealTarget || { path };
+      const current = target.path ? owner.store.forSource(target.path) : [];
       if (current.length) {
         this.lastNoteView = target;
         this.displayNoteView = target;
         return current;
       }
-      if (retained.length) {
-        this.displayNoteView = this.lastNoteView;
-        return retained;
-      }
-      // If the sidebar has yet to show a note, expose the current document's
-      // list even when the first PDF page has no notes of its own.
-      const initial = this.recordsForTarget({ path, page: null });
-      this.displayNoteView = { path, page: null };
-      if (initial.length) this.lastNoteView = this.displayNoteView;
-      return initial;
-    }
-
-    followPdfPage(reader) {
-      if (this.viewScope !== "current" || this.sourcePath() !== reader.file.path) return;
-      const key = reader.file.path + "#" + reader.pageNumber;
-      if (key === this.observedPage) return;
-      this.observedPage = key;
-      this.refresh();
+      const previousPath = this.lastNoteView?.path;
+      const retained = previousPath ? owner.store.forSource(previousPath) : [];
+      this.displayNoteView = retained.length ? { path: previousPath } : { path };
+      return retained;
     }
 
     refresh(resetScroll = false) {
       if (!this.scroller) return;
+      const groups = noteGroups();
+      const group = this.activeGroup = groups.find(group => group.id === this.groupId);
+      if (this.groupId && !group) {
+        this.groupId = null;
+        this.searchEl.value = this.query = this.notesQuery || "";
+        this.saveState();
+      }
+      this.groupsByNote = new Map();
+      for (const group of groups) {
+        for (const id of group.noteIds) {
+          const memberships = this.groupsByNote.get(id);
+          if (memberships) memberships.push(group);
+          else this.groupsByNote.set(id, [group]);
+        }
+      }
       const path = this.sourcePath();
       const file = this.sourceFile();
       const docId = file?.extension === "pdf" ? this.pdfTools.documentId(path) : null;
@@ -5372,11 +5556,12 @@ function createNoteNyangPdfTools(owner) {
         this.outlinePath = path;
         this.collapsedOutline.clear();
       }
-      const source = this.viewScope === "vault" ? owner.store.all()
-        : this.viewScope === "current" ? this.notesForCurrentView(path, pdf)
+      const source = group ? group.noteIds.map(id => owner.store.get(id)).filter(Boolean)
+        : this.viewScope === "vault" ? owner.store.all()
+        : this.viewScope === "current" ? this.notesForCurrentView(path)
           : path ? owner.store.forSource(path) : [];
       const shown = this.viewScope === "current" ? this.displayNoteView : { path };
-      const displayKey = JSON.stringify([this.viewScope, shown?.path, shown?.page]);
+      const displayKey = JSON.stringify(group ? ["group", group.id] : [this.viewScope, shown?.path]);
       if (displayKey !== this.displayKey) {
         this.displayKey = displayKey;
         this.selected.clear();
@@ -5390,12 +5575,13 @@ function createNoteNyangPdfTools(owner) {
       const pinned = this.viewScope.startsWith("file:");
       const scopeName = pinned ? (path?.split("/").at(-1) || owner.t("currentFile"))
         : owner.t(this.viewScope === "vault" ? "entireVault" : "currentFile");
-      const currentPage = pdf ? this.pageForPath(path) : null;
-      const retained = this.viewScope === "current" && !this.revealTarget && shown?.path && (shown.path !== path || shown.page && shown.page !== currentPage);
-      const label = retained ? LT("이전 노트", "Previous notes") : scopeName;
+      const retained = this.viewScope === "current" && !this.revealTarget && shown?.path && shown.path !== path;
+      const label = group ? group.name : retained ? LT("이전 노트", "Previous notes") : scopeName;
       this.scopeLabel.textContent = label;
-      this.scopeButton.title = retained ? [label, shown.path.split("/").at(-1), shown.page && owner.t("page", { number: shown.page })].filter(Boolean).join(" · ") : pinned ? path : scopeName;
+      this.scopeButton.title = group ? group.name : retained ? [label, shown.path.split("/").at(-1)].filter(Boolean).join(" · ") : pinned ? path : scopeName;
       this.scopeButton.setAttribute("aria-label", owner.t("chooseScope", { scope: label }));
+      this.groupsButton.classList.toggle("is-active", !!group);
+      this.filterButton.hidden = !!group;
       this.noteButton.disabled = !file && !this.app.workspace.getActiveFile();
       this.tabButtons.get("outline").hidden = !hasOutline;
 
@@ -5403,13 +5589,13 @@ function createNoteNyangPdfTools(owner) {
       this.scopeItems = source.map(annotation => this.cardData(annotation));
       const normalize = text => text.normalize("NFC").toLocaleLowerCase();
       const query = normalize(this.query.trim());
-      const order = this.filters.order === "page" && !showingPdf ? "created" : this.filters.order;
+      const order = group || (this.filters.order === "page" && !showingPdf) ? "created" : this.filters.order;
       const narrowed = this.status !== "open" || !!this.filters.kind || !!this.filters.color || order !== "created";
       this.filterButton.setAttribute("aria-pressed", String(narrowed));
       this.items = this.scopeItems.filter(annotation =>
-        (this.status === "all" || annotation.status === this.status) &&
+        (group || ((this.status === "all" || annotation.status === this.status) &&
         (!this.filters.kind || this.kind(annotation) === this.filters.kind) &&
-        (!this.filters.color || (annotation.anchor.readerColor ?? annotation.anchor.markdownColor) === this.filters.color) &&
+        (!this.filters.color || (annotation.anchor.readerColor ?? annotation.anchor.markdownColor) === this.filters.color))) &&
         (!query || normalize([annotation.text, annotation.comment, annotation.sourcePath, this.location(annotation)].join("\n")).includes(query))
       ).sort((a, b) => {
         if (order === "page") {
@@ -5447,6 +5633,7 @@ function createNoteNyangPdfTools(owner) {
         ? LT("노트 ", "Notes: ") + visible
         : LT("노트 ", "Notes: ") + visible + " / " + this.scopeItems.length;
       if (selected) this.countEl.textContent += " · " + selected + LT("개 선택", " selected");
+      this.groupSelectedButton.hidden = !selected;
     }
 
     applyTab() {
@@ -5456,7 +5643,7 @@ function createNoteNyangPdfTools(owner) {
       }
       const outline = this.tab === "outline";
       this.filterControls.hidden = this.scroller.hidden = outline;
-      this.countEl.hidden = outline || !this.scopeItems.length;
+      this.listSummary.hidden = outline || (!this.activeGroup && !this.scopeItems.length);
       this.outlinePane.hidden = !outline;
     }
 
@@ -5464,6 +5651,7 @@ function createNoteNyangPdfTools(owner) {
       const extension = this.sourceFile()?.extension;
       this.tab = tab === "outline" && ["pdf", "md"].includes(extension) ? "outline" : "annotations";
       if (!this.tabButtons) return;
+      if (this.tab === "outline" && this.groupId) this.showGroup(null);
       this.applyTab();
       if (this.tab === "outline") await this.loadOutline();
       else { ++this.outlineGeneration; this.renderRows(); }
@@ -5480,14 +5668,18 @@ function createNoteNyangPdfTools(owner) {
     focusAnnotation(id) {
       const annotation = owner.store.get(id);
       if (!annotation || !this.scroller) return;
-      if (this.viewScope.startsWith("file:") && this.sourcePath() !== annotation.sourcePath) this.viewScope = "current";
       this.tab = "annotations";
+      if (this.groupId && !noteGroups().some(group => group.id === this.groupId && group.noteIds.includes(id))) this.showGroup(null);
+      if (!this.groupId && this.viewScope.startsWith("file:") && this.sourcePath() !== annotation.sourcePath) this.viewScope = "current";
       this.refresh();
       const alreadyInView = this.scopeItems.some(item => item.id === id);
-      if (!alreadyInView && this.viewScope === "current") this.revealTarget = { path: annotation.sourcePath, page: annotation.anchor.page };
+      if (!alreadyInView && this.viewScope === "current") this.revealTarget = { path: annotation.sourcePath };
       if (!this.items.some(item => item.id === id)) {
-        this.status = "all";
-        this.filters.kind = this.filters.color = this.query = "";
+        if (!this.groupId) {
+          this.status = "all";
+          this.filters.kind = this.filters.color = "";
+        }
+        this.query = "";
         this.searchEl.value = "";
         try { this.refresh(); } finally { this.revealTarget = null; }
       }
@@ -5508,6 +5700,7 @@ function createNoteNyangPdfTools(owner) {
       const file = this.sourceFile();
       if (file?.extension === "md") {
         this.renderMarkdownOutline(file);
+        this.updateMarkdownOutlinePosition(file);
         return;
       }
       const doc = this.pdfTools.store.get(id);
@@ -5545,8 +5738,73 @@ function createNoteNyangPdfTools(owner) {
       const minimum = Math.min(...headings.map(heading => heading.level));
       for (const heading of headings) {
         const row = el(list, "li", "rp-outline-row");
-        const link = button(row, heading.heading, () => openMarkdownHeading(this.app, file, heading, this.markdownOutlineLeaf), "rp-outline-link");
+        const link = button(row, heading.heading, async () => {
+          await openMarkdownHeading(this.app, file, heading, this.markdownOutlineLeaf);
+          const view = this.markdownReadingView(file);
+          if (view) this.markdownReadingPosition.set(view, { path: file.path, line: heading.position.start.line });
+          this.updateMarkdownOutlinePosition(file, view);
+        }, "rp-outline-link");
+        link.dataset.outlineLine = String(heading.position.start.line);
         link.style.paddingInlineStart = (6 + (heading.level - minimum) * 12) + "px";
+      }
+    }
+
+    markdownReadingView(file) {
+      const workspace = this.app.workspace;
+      const leaves = workspace.getLeavesOfType("markdown").filter(leaf => leaf.view.file?.path === file.path);
+      return (leaves.find(leaf => leaf === workspace.activeLeaf)
+        || leaves.find(leaf => leaf.view === this.lastMarkdownReadingView)
+        || leaves.find(leaf => leaf === this.markdownOutlineLeaf)
+        || leaves.find(leaf => leaf.view.contentEl.getClientRects().length)
+        || leaves[0])?.view;
+    }
+
+    trackMarkdownReadingPosition(event) {
+      if (event.button !== 0) return;
+      const leaf = this.app.workspace.getLeavesOfType("markdown").find(item => item.view.contentEl.contains(event.target));
+      const view = leaf?.view, file = view?.file;
+      if (!file || event.target.closest?.(".internal-embed")) return;
+      let line;
+      if (view.getMode() === "preview") {
+        const preview = event.target.closest?.(".markdown-preview-view");
+        if (!preview) return;
+        const nodes = [...preview.querySelectorAll("h1[data-heading],h2[data-heading],h3[data-heading],h4[data-heading],h5[data-heading],h6[data-heading]")]
+          .filter(node => !node.closest(".internal-embed") && node.getClientRects().length);
+        const node = nodes.findLast(item => item.getBoundingClientRect().top <= event.clientY);
+        if (!node && !nodes.length) return;
+        const headings = markdownHeadings(this.app, file);
+        const sameHeading = item => item.tagName === node.tagName && item.dataset.heading === node.dataset.heading;
+        if (node) {
+          const occurrence = nodes.slice(0, nodes.indexOf(node)).filter(sameHeading).length;
+          line = headings.filter(heading => heading.level === Number(node.tagName[1]) && heading.heading === node.dataset.heading)[occurrence]?.position.start.line;
+        } else line = -1;
+      } else {
+        const cm = view.editor?.cm;
+        if (!event.target.closest?.(".cm-content")) return;
+        const position = cm?.posAtCoords({ x: event.clientX, y: event.clientY });
+        if (position != null) line = cm.state.doc.lineAt(position).number - 1;
+      }
+      if (line == null) return;
+      this.lastMarkdownReadingView = view;
+      this.markdownReadingPosition.set(view, { path: file.path, line });
+      if (this.tab === "outline" && this.sourcePath() === file.path) this.updateMarkdownOutlinePosition(file, view);
+    }
+
+    updateMarkdownOutlinePosition(file, view = this.markdownReadingView(file)) {
+      const location = view && this.markdownReadingPosition.get(view);
+      const links = [...this.outlinePane.querySelectorAll("[data-outline-line]")];
+      const active = location?.path === file.path ? links.findLast(link => Number(link.dataset.outlineLine) <= location.line) : null;
+      const previous = links.find(link => link.hasAttribute("aria-current"));
+      if (active === previous) return;
+      previous?.classList.remove("is-current");
+      previous?.removeAttribute("aria-current");
+      active?.classList.add("is-current");
+      active?.setAttribute("aria-current", "location");
+      if (active) {
+        const pane = this.outlinePane.getBoundingClientRect();
+        const row = active.getBoundingClientRect();
+        if (row.top < pane.top) this.outlinePane.scrollTop += row.top - pane.top;
+        else if (row.bottom > pane.bottom) this.outlinePane.scrollTop += row.bottom - pane.bottom;
       }
     }
 
@@ -5587,13 +5845,17 @@ function createNoteNyangPdfTools(owner) {
       const current = Math.max(0, ...links.map(node => Number(node.dataset.outlinePage)).filter(value => value <= (page || 0)));
       for (const node of links) { const active = Number(node.dataset.outlinePage) === current; node.classList.toggle('is-current', active); if (active) node.setAttribute('aria-current', 'location'); else node.removeAttribute('aria-current'); }
     }
+    cardHeightKey(annotation) {
+      return JSON.stringify([annotation.updatedAt, annotation.text, annotation.comment, annotation.image,
+        annotation.groups.map(group => group.name)]);
+    }
     rebuildHeights() {
       this.listWidth = this.scroller.clientWidth;
       const chars = Math.max(12, Math.floor((this.listWidth - 46) / 8));
       const lines = text => String(text || '').split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / chars)), 0);
       this.heightIndex = new C.HeightIndex((this.items || []).map(a => {
-        const key = `${a.updatedAt}:${a.text}:${a.comment}:${a.image || ''}`, cached = this.heightCache.get(a.id);
-        return cached?.width === this.listWidth && cached.key === key ? cached.height : 68 + (a.text ? lines(a.text) * 18 : 0) + lines(a.comment) * 18 + (a.image ? 107 : 0);
+        const key = this.cardHeightKey(a), cached = this.heightCache.get(a.id);
+        return cached?.width === this.listWidth && cached.key === key ? cached.height : 68 + (a.text ? lines(a.text) * 18 : 0) + lines(a.comment) * 18 + (a.image ? 107 : 0) + (a.groups.length ? 25 : 0);
       }));
       this.listRevision++; this.spacer.style.height = `${this.heightIndex.total}px`;
     }
@@ -5606,7 +5868,7 @@ function createNoteNyangPdfTools(owner) {
         if (!target.isConnected || annotation?.id !== target.dataset.annotationId) continue;
         const height = target.getBoundingClientRect().height + 10;
         if (height <= 10 || Math.abs(height - this.heightIndex.heights[index]) < .5) continue;
-        this.heightCache.set(annotation.id, { width: this.listWidth, key: `${annotation.updatedAt}:${annotation.text}:${annotation.comment}:${annotation.image || ''}`, height });
+        this.heightCache.set(annotation.id, { width: this.listWidth, key: this.cardHeightKey(annotation), height });
         this.heightIndex.update(index, height); changed = true;
       }
       if (!changed) return;
@@ -5717,6 +5979,8 @@ function createNoteNyangPdfTools(owner) {
 
       const date = el(card, "time", "rp-card-date");
       date.setAttribute("aria-label", t("created"));
+      const groupLinks = el(card, "div", "rp-card-groups");
+      let renderedGroups;
       card._sync = () => {
         const item = latest();
         if (!item) return;
@@ -5727,7 +5991,7 @@ function createNoteNyangPdfTools(owner) {
         const location = owner.settings.showCardLocation ? this.location(item) : "";
         const basename = item.sourcePath.split("/").at(-1);
         meta.title = item.sourcePath;
-        const fileLabel = this.viewScope === "vault" || item.sourcePath !== this.sourcePath() || !location ? basename : "";
+        const fileLabel = this.groupId || this.viewScope === "vault" || item.sourcePath !== this.sourcePath() || !location ? basename : "";
         meta.textContent = [fileLabel, location, item.status !== "open" && t(item.status)].filter(Boolean).join(" · ");
         if (quote) {
           quote.textContent = item.anchor.quote?.exact || "";
@@ -5742,6 +6006,17 @@ function createNoteNyangPdfTools(owner) {
         date.dateTime = item.createdAt;
         const timestamp = new Date(item.createdAt);
         date.textContent = Number.isNaN(timestamp.getTime()) ? item.createdAt : timestamp.toLocaleString(uiLanguage(owner.settings));
+        const groups = (this.groupsByNote.get(item.id) || []).filter(group => group.id !== this.groupId);
+        const groupKey = JSON.stringify(groups.map(({ id, name }) => [id, name]));
+        if (renderedGroups !== groupKey) {
+          renderedGroups = groupKey;
+          groupLinks.replaceChildren();
+          groupLinks.hidden = !groups.length;
+          for (const group of groups) {
+            const link = button(groupLinks, group.name, () => this.showGroup(group.id), "rp-group-chip");
+            link.title = group.name;
+          }
+        }
         for (const field of card._editors) field.sync();
       };
       card._sync();
@@ -5775,6 +6050,21 @@ function createNoteNyangPdfTools(owner) {
             colors.addItem(choice => choice.setTitle(label).setChecked((annotation.anchor.markdownColor || "") === colorId).onClick(() =>
               prepare(fresh => owner.store.update(id, { anchor: { ...fresh.anchor, markdownColor: colorId || undefined } })).catch(report)
             ));
+          }
+        });
+      }
+      menu.addSeparator();
+      menu.addItem(item => {
+        item.setTitle(LT("묶음에 추가", "Add to group")).setIcon("folder-plus");
+        this.addGroupActions(item.setSubmenu(), [id]);
+      });
+      const memberships = this.groupsByNote.get(id);
+      if (memberships?.length) {
+        menu.addItem(item => {
+          item.setTitle(LT("묶음에서 빼기", "Remove from group")).setIcon("folder-minus");
+          const choices = item.setSubmenu();
+          for (const group of memberships) {
+            choices.addItem(choice => choice.setTitle(group.name).onClick(() => this.removeFromGroup(group.id, [id]).catch(report)));
           }
         });
       }
@@ -5925,7 +6215,6 @@ function createNoteNyangPdfTools(owner) {
     canAcceptExtension(extension) { return extension.toLowerCase() === 'pdf'; }
     getDisplayText() { return this.file?.basename || 'NoteNyang PDF'; }
     getIcon() { return 'book-open'; }
-    onPaneMenu(menu, source) { super.onPaneMenu(menu, source); if (this.file) this.plugin.addExternalMenuItem(menu, this.file); }
     fileMenu(event) {
       if (!this.file) return; event.preventDefault(); event.stopPropagation(); const menu = new Menu();
       if (this.plugin.isMobile || this.isNative) {
@@ -5933,13 +6222,13 @@ function createNoteNyangPdfTools(owner) {
         menu.addItem(item => item.setTitle(LT("현재 페이지에 메모 추가", "Add a note to this page")).setIcon('message-square-plus').onClick(() => this.plugin.addPageNote(this.docId).catch(report)));
         menu.addItem(item => item.setTitle(LT("노트 목록", "Note list")).setIcon('list').onClick(() => this.plugin.showSidebar('annotations').catch(report)));
       }
-      this.plugin.addExternalMenuItem(menu, this.file); menu.showAtMouseEvent(event);
+      menu.showAtMouseEvent(event);
     }
     getState() { return { path: this.file?.path || this.path, file: this.file?.path || this.path, page: this.pageNumber, zoom: this.zoom, rotation: this.rotation, crop: this.crop }; }
     build() {
       this.contentEl.replaceChildren(); this.contentEl.classList.add('rp-reader'); this.contentEl.classList.toggle('rp-mobile', this.plugin.isMobile);
       this.contentEl.dataset.mode = this.mode;
-      this.fileName = el(this.contentEl, 'button', 'rp-file-name', 'NoteNyang PDF'); this.fileName.title = this.plugin.isMobile ? LT("PDF 메뉴", "PDF menu") : LT("우클릭하여 원본 PDF를 외부 앱으로 열기", "Right-click to open the PDF in an external app");
+      this.fileName = el(this.contentEl, 'button', 'rp-file-name', 'NoteNyang PDF'); this.fileName.title = LT("PDF 메뉴", "PDF menu");
       this.fileName.addEventListener('contextmenu', event => this.fileMenu(event)); this.fileName.addEventListener('click', event => this.fileMenu(event));
       this.toolbar = el(this.contentEl, 'div', 'rp-toolbar');
       const openButton = button(this.toolbar, LT("PDF 열기", "Open PDF"), () => this.plugin.pickPdf());
@@ -6362,7 +6651,7 @@ function createNoteNyangPdfTools(owner) {
         const node = button(palette, '', () => { this.inkColorSelect.value = color; if (this.ink) this.ink.color = color; for (const item of palette.children) { const active = item === node; item.classList.toggle('is-active', active); item.setAttribute('aria-pressed', String(active)); } });
         node.style.setProperty('--rp-ink-color', color); node.title = `${name}${LT(" 펜", " Pen")}`; node.setAttribute('aria-label', `${name}${LT(" 펜", " Pen")}`); node.classList.toggle('is-active', color === '#24292f'); node.setAttribute('aria-pressed', String(color === '#24292f'));
       }
-      this.inkWidth = select(this.inkToolbar, [['1.2', LT("가는 선", "Thin")], ['2.2', LT("보통 선", "Medium")], ['3.8', LT("굵은 선", "Thick")]], '2.2', value => { if (this.ink) this.ink.width = Number(value); }); this.inkWidth.setAttribute('aria-label', LT("필기 두께", "Stroke width"));
+      this.inkWidth = select(this.inkToolbar, [['1.2', LT("가는 선", "Thin")], ['2.2', LT("보통 선", "Medium")], ['3.8', LT("굵은 선", "Thick")]], '1.2', value => { if (this.ink) this.ink.width = Number(value); }); this.inkWidth.setAttribute('aria-label', LT("필기 두께", "Stroke width"));
       this.inkRadius = select(this.inkToolbar, [['6', LT("작은 지우개", "Small eraser")], ['12', LT("보통 지우개", "Medium eraser")], ['22', LT("큰 지우개", "Large eraser")]], '12', value => { if (this.ink) this.ink.radius = Number(value); }); this.inkRadius.setAttribute('aria-label', LT("지우개 크기", "Eraser size")); this.inkRadius.hidden = true;
       this.inkCount = el(this.inkToolbar, 'span', 'rp-ink-count', LT("0획", "0 strokes"));
       this.inkUndo = iconButton(this.inkToolbar, 'undo-2', LT("되돌리기", "Undo"), () => this.ink?.undo());
@@ -6486,7 +6775,6 @@ function createNoteNyangPdfTools(owner) {
         menu.addItem(item=>item.setTitle(LT("PDF 검색", "Search PDF")).setIcon('search').onClick(()=>{const find=this.nativeBinding.application.findBar;if(typeof find?.open==='function')find.open();else this.contentEl.classList.add('rp-native-show-toolbar');}));
         menu.addItem(item=>item.setTitle(LT("기본 PDF 도구 모음 표시 / 숨기기", "Toggle the built-in PDF toolbar")).onClick(()=>this.contentEl.classList.toggle('rp-native-show-toolbar')));
         menu.addItem(item=>item.setTitle(LT("노트 목록", "Note list")).setIcon('list').onClick(()=>this.plugin.toggleList()));
-        this.plugin.addExternalMenuItem(menu,this.file);
         menu.addSeparator();
       }
       menu.addItem(item => item.setTitle(LT("집중 읽기 전환", "Toggle focus reading")).onClick(() => this.toggleFocus()));
@@ -6610,11 +6898,6 @@ function createNoteNyangPdfTools(owner) {
           const original=host[name],surface=this;
           const wrapped=async function(...args){await surface.onClose();return original.apply(this,args);};
           host[name]=wrapped;this.nativeStops.push(()=>{if(host[name]===wrapped)host[name]=original;});
-        }
-        if(!embedded&&typeof host.onPaneMenu==='function'){
-          const original=host.onPaneMenu,plugin=this.plugin;
-          const wrapped=function(menu,...args){const result=original.call(this,menu,...args);plugin.addExternalMenuItem(menu,file);return result;};
-          host.onPaneMenu=wrapped;this.nativeStops.push(()=>{if(host.onPaneMenu===wrapped)host.onPaneMenu=original;});
         }
       }
       get singlePage(){return this.nativeBinding?.engine.scrollMode===3;}
