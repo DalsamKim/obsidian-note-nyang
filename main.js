@@ -2608,7 +2608,6 @@ var NoteNyangPlugin = class extends import_obsidian7.Plugin {
       NOTENYANG_VIEW_TYPE,
       (leaf) => this.pdfTools?.createSidebar(leaf) ?? new NoteNyangSidebarView(leaf, this)
     );
-    this.app.workspace.onLayoutReady(() => this.pdfTools?.migratePdfSidebar().catch(error => console.error("[NoteNyang]", error)));
     this.registerEditorExtension(createMarkdownExtension(this));
     this.registerMarkdownPostProcessor(
       (element, context) => processReadingView(element, context, this)
@@ -2675,6 +2674,20 @@ var NoteNyangPlugin = class extends import_obsidian7.Plugin {
       );
       console.warn("NoteNyang annotation diagnostics", diagnostics);
     }
+    this.app.workspace.onLayoutReady(() => {
+      void this.restoreSidebarOnStartup().catch(error => console.error("[NoteNyang]", error));
+    });
+  }
+  async restoreSidebarOnStartup() {
+    if (this.unloaded) return;
+    try {
+      await this.pdfTools?.migratePdfSidebar();
+    } catch (error) {
+      console.error("[NoteNyang]", error);
+    }
+    if (this.unloaded || import_obsidian7.Platform.isMobile) return;
+    const sidebar = await this.openSidebar();
+    if (!this.unloaded && sidebar?.tab === "outline") await sidebar.setTab("annotations");
   }
   async migrateStorageDirectory() {
     const { adapter } = this.app.vault;
@@ -3518,7 +3531,12 @@ function createNoteNyangPdfTools(owner) {
   function protocolLink(vault, docId, annId) {
     return `obsidian://notenyang-pdf?vault=${encodeURIComponent(vault)}&doc=${encodeURIComponent(docId)}&annotation=${encodeURIComponent(annId)}`;
   }
-  function markdownLinkTarget(path) { return path.split('/').map(segment => encodeURIComponent(segment).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)).join('/'); }
+  function markdownLinkTarget(path) {
+    // Obsidian leaves escaped commas intact when resolving a vault link.
+    return path.split('/').map(segment => encodeURIComponent(segment)
+      .replace(/%2C/g, ',')
+      .replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
+  }
   function sourceLink(doc, ann, vault) {
     const page = ann.anchors[0].page;
     const url = "obsidian://notenyang-pdf?vault=" + encodeURIComponent(vault) + "&doc=" + encodeURIComponent(doc.id) + "&page=" + page;
@@ -5158,6 +5176,71 @@ function createNoteNyangPdfTools(owner) {
     }
   }
 
+  function applyGroupRenames(groups, edits) {
+    const byId = new Map(edits.map(edit => [edit.id, edit]));
+    const next = groups.map(group => {
+      const edit = byId.get(group.id);
+      if (!edit) return group;
+      if (group.name !== edit.previousName) {
+        throw new Error(LT("묶음 이름이 이미 변경되었습니다. 관리 창을 다시 열어 주세요.", "A group was renamed elsewhere. Reopen the name editor."));
+      }
+      byId.delete(group.id);
+      return { ...group, name: edit.name };
+    });
+    if (byId.size) throw new Error(LT("이미 해제된 묶음이 있습니다. 관리 창을 다시 열어 주세요.", "A group was disbanded. Reopen the name editor."));
+    for (const { id, name } of edits) assertGroupName(next, name, id);
+    return next;
+  }
+
+  class NoteGroupNamesModal extends ResearchModal {
+    onOpen() {
+      el(this.contentEl, "h2", "", LT("묶음 이름 관리", "Manage group names"));
+      const form = el(this.contentEl, "form", "rp-group-form");
+      const fields = el(form, "div", "rp-group-name-fields");
+      const inputs = noteGroups().map(group => {
+        const label = el(fields, "label");
+        el(label, "span", "rp-group-name-current", group.name);
+        const input = el(label, "input");
+        input.type = "text";
+        input.value = group.name;
+        input.required = true;
+        return { group, input };
+      });
+      const error = el(form, "p", "rp-group-name-error");
+      error.setAttribute("role", "alert");
+      const actions = el(form, "div", "rp-actions");
+      button(actions, owner.t("cancel"), () => this.close());
+      const save = el(actions, "button", "mod-cta", owner.t("save"));
+      save.type = "submit";
+      form.addEventListener("input", () => { error.textContent = ""; });
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (save.disabled) return;
+        const edits = [];
+        for (const { group, input } of inputs) {
+          const name = input.value.trim();
+          if (!name) {
+            error.textContent = LT("묶음 이름을 입력해 주세요.", "Enter a name for every group.");
+            input.focus();
+            return;
+          }
+          if (name !== group.name) edits.push({ id: group.id, previousName: group.name, name });
+        }
+        if (!edits.length) { this.close(); return; }
+        save.disabled = true;
+        try {
+          await owner.updateSettings(settings => ({ noteGroups: applyGroupRenames(noteGroups(settings), edits) }));
+          this.close();
+        } catch (failure) {
+          error.textContent = failure.message || String(failure);
+        } finally {
+          save.disabled = false;
+        }
+      });
+      inputs[0]?.input.focus();
+    }
+  }
+
   class AnnotationListView extends NoteNyangSidebarView {
     constructor(leaf, pdfTools) {
       super(leaf, owner);
@@ -5234,9 +5317,10 @@ function createNoteNyangPdfTools(owner) {
         if (this.activeGroup) {
           const group = this.activeGroup;
           menu.addSeparator();
-          menu.addItem(item => item.setTitle(LT("이 묶음에서 빼기", "Remove from this group")).setIcon("folder-minus").onClick(() =>
-            this.removeFromGroup(group.id, ids).catch(report)
-          ));
+          menu.addItem(item => item.setTitle(LT("이 묶음에서 빼기", "Remove from this group")).setIcon("folder-minus").onClick(() => {
+            menu.hide();
+            void this.removeFromGroup(group.id, ids).catch(report);
+          }));
         }
         this.showToolbarMenu(menu, this.groupSelectedButton);
       }, "rp-group-action");
@@ -5347,19 +5431,34 @@ function createNoteNyangPdfTools(owner) {
     showGroupsMenu(control = this.groupsButton) {
       const menu = new Menu().setUseNativeMenu(false);
       const current = this.activeGroup;
-      menu.addItem(item => item.setTitle(LT("일반 노트 목록", "Notes list")).setChecked(!current).onClick(() => this.showGroup(null)));
-      for (const group of noteGroups()) {
-        menu.addItem(item => item.setTitle(group.name).setIcon("folder").setChecked(group.id === this.groupId).onClick(() => this.showGroup(group.id)));
+      const groups = noteGroups();
+      menu.addItem(item => item.setTitle(LT("일반 노트 목록", "Notes list")).setChecked(!current).onClick(() => {
+        menu.hide();
+        this.showGroup(null);
+      }));
+      for (const group of groups) {
+        menu.addItem(item => item.setTitle(group.name).setIcon("folder").setChecked(group.id === this.groupId).onClick(() => {
+          menu.hide();
+          this.showGroup(group.id);
+        }));
+      }
+      if (groups.length) {
+        menu.addSeparator();
+        menu.addItem(item => item.setTitle(LT("묶음 이름 관리", "Manage group names")).setIcon("list").onClick(() => {
+          menu.hide();
+          new NoteGroupNamesModal(this.app).open();
+        }));
       }
       if (current) {
-        menu.addSeparator();
         menu.addItem(item => item.setTitle(LT("묶음 이름 바꾸기", "Rename group")).setIcon("pencil").onClick(() => {
+          menu.hide();
           new NoteGroupNameModal(current, name => this.updateGroup(current.id, (group, groups) => {
             assertGroupName(groups, name, group.id);
             return { ...group, name };
           })).open();
         }));
         menu.addItem(item => item.setTitle(LT("묶음 해제", "Disband group")).setIcon("folder-minus").onClick(() => {
+          menu.hide();
           new ConfirmModal(this.app, LT("묶음 해제", "Disband group"),
             LT("“" + current.name + "” 묶음을 해제할까요? 안에 있는 노트는 그대로 남습니다.",
               "Disband “" + current.name + "”? Its notes will be kept."),
@@ -5370,7 +5469,7 @@ function createNoteNyangPdfTools(owner) {
           ).open();
         }));
       }
-      if (!noteGroups().length) {
+      if (!groups.length) {
         menu.addItem(item => item.setTitle(LT("노트를 체크한 뒤 ‘묶기’를 누르세요.", "Select notes, then choose Group.")).setDisabled(true));
       }
       this.showToolbarMenu(menu, control);
@@ -5386,8 +5485,13 @@ function createNoteNyangPdfTools(owner) {
       });
     }
 
-    addGroupActions(menu, ids) {
+    addGroupActions(menu, ids, rootMenu = menu) {
+      const closeMenu = () => {
+        if (menu !== rootMenu) menu.hide();
+        rootMenu.hide();
+      };
       menu.addItem(item => item.setTitle(LT("새 묶음 만들기…", "New group…")).setIcon("folder-plus").onClick(() => {
+        closeMenu();
         new NoteGroupNameModal(null, async name => {
           const group = { id: C.uid(), name, noteIds: [] };
           await owner.updateSettings(settings => {
@@ -5403,12 +5507,13 @@ function createNoteNyangPdfTools(owner) {
       const groups = noteGroups().filter(group => ids.some(id => !group.noteIds.includes(id)));
       if (groups.length) menu.addSeparator();
       for (const group of groups) {
-        menu.addItem(item => item.setTitle(group.name).setIcon("folder").onClick(() =>
-          this.updateGroup(group.id, current => ({
+        menu.addItem(item => item.setTitle(group.name).setIcon("folder").onClick(() => {
+          closeMenu();
+          void this.updateGroup(group.id, current => ({
             ...current,
             noteIds: [...new Set([...current.noteIds, ...ids.filter(id => owner.store.get(id))])]
-          })).then(() => this.finishGrouping(ids, group.name)).catch(report)
-        ));
+          })).then(() => this.finishGrouping(ids, group.name)).catch(report);
+        }));
       }
     }
 
@@ -6056,7 +6161,7 @@ function createNoteNyangPdfTools(owner) {
       menu.addSeparator();
       menu.addItem(item => {
         item.setTitle(LT("묶음에 추가", "Add to group")).setIcon("folder-plus");
-        this.addGroupActions(item.setSubmenu(), [id]);
+        this.addGroupActions(item.setSubmenu(), [id], menu);
       });
       const memberships = this.groupsByNote.get(id);
       if (memberships?.length) {
@@ -6064,7 +6169,11 @@ function createNoteNyangPdfTools(owner) {
           item.setTitle(LT("묶음에서 빼기", "Remove from group")).setIcon("folder-minus");
           const choices = item.setSubmenu();
           for (const group of memberships) {
-            choices.addItem(choice => choice.setTitle(group.name).onClick(() => this.removeFromGroup(group.id, [id]).catch(report)));
+            choices.addItem(choice => choice.setTitle(group.name).onClick(() => {
+              choices.hide();
+              menu.hide();
+              void this.removeFromGroup(group.id, [id]).catch(report);
+            }));
           }
         });
       }

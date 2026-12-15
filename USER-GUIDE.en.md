@@ -11,7 +11,7 @@ This guide covers creating notes in Markdown and PDFs and managing them in the r
 3. Restart Obsidian and enable NoteNyang under **Settings → Community plugins**.
 4. Go to **Settings → NoteNyang → Interface language** and choose **English**, **한국어**, or **Follow Obsidian**.
 
-Click the speech-bubble icon in the left ribbon or run **NoteNyang: Open notes** from the command palette to open the right sidebar.
+On desktop, the NoteNyang **Notes** tab opens in the right sidebar when you start Obsidian. If you close it, click the speech-bubble icon in the left ribbon or run **NoteNyang: Open notes** from the command palette.
 
 When you upgrade from `0.1.1`, NoteNyang moves the existing `notenyang/` folder to `.notenyang/` on first launch. If both folders exist, NoteNyang opens `.notenyang/`. Check `notenyang/` if older notes are missing.
 
@@ -66,6 +66,8 @@ Check the cards you want to group, choose **Group → New group**, and enter a n
 Open a group from its label on a card or from the **Note groups** folder icon next to search. To add a note later, open the card’s **⋯ → Add to group** menu. A note can belong to several groups.
 
 Use **⋯ → Remove from group** to remove a note from a group. Open the group and use **Note groups** to rename or disband it. Disbanding a group keeps its notes.
+
+To rename several groups at once, choose **Note groups → Manage group names** next to the search box. Edit the names you want to change and select **Save**. Each group keeps its notes.
 
 ### What happens when you delete a capture note
 
