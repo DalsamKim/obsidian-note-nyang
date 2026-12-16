@@ -17,6 +17,10 @@ When you upgrade from `0.1.1`, NoteNyang moves the existing `notenyang/` folder 
 
 Markdown notes have a top toolbar. Use it to move between headings or open the shared note list or outline. The palette on the right sets the color for new notes. The **⋯** menu on an existing Markdown card can change that card’s color. The note button uses the selected passage, or starts a whole-document note when there is no selection.
 
+On a phone, tap the current color at the right end of the toolbar to open the palette.
+
+On mobile, existing Markdown notes open in **Reading view**. Use Obsidian's view switcher to edit the current note. To change the default, open **Settings → NoteNyang → Open Markdown in Reading view on mobile**.
+
 ## Create a note
 
 | What to annotate | How to start |
@@ -43,6 +47,10 @@ The NoteNyang toolbar opens automatically with each PDF. Choose **More → Close
 - **Drawing and capture.** Draw with a pen or mouse, erase whole strokes, and undo changes. Enable touch drawing in the drawing settings if needed. Select **Finish** to save nearby strokes as a drawing note. To capture an area, select **Area capture** in the top toolbar, then drag a rectangle. Selecting the area returns to Read mode and opens a draft in the right sidebar. Add a comment if you like, then choose **Save**. On narrow panes, the control appears as a scan icon. Area capture and drawing work on scanned PDFs too.
 - **Send notes to a note.** In the PDF note list, filter by color and type, select notes, and choose **Copy / Send to note**. Append the selected notes or filtered results to an existing Markdown note. Exported links jump to the PDF page or the exact note, reusing an open PDF tab when possible.
 - **Outline and reading controls.** Use the embedded PDF outline or create your own nested entries. Under **More → Set printed page number**, enter the number printed on the current page. Citations use that numbering while links still point to the actual PDF page. The More menu also offers single-page and continuous views, margin cropping, and focus reading.
+
+On mobile, PDFs open in **Read and pan** with continuous scrolling by default. Swipe up or down with one finger to move across pages. To view a particular PDF one page at a time, choose **More → View: Single-page view**. Use **Collapse toolbar** to free up space and **Show toolbar** to restore it. Highlighting, sticky notes, and area capture are also available under **More**.
+
+In **Drawing → Drawing settings → Input**, **Finger pans** lets you draw with a stylus and move the page with a finger. Choose **Finger draws** to write with a finger as well. Select **Finish** to save your drawing and return to reading.
 
 The NoteNyang ribbon, the PDF toolbar’s **Note list**, and notes opened from Markdown all use the same sidebar. In a PDF, **Outline** switches to the outline tab in that sidebar. New PDF tool records and custom outlines are stored in `.notenyang/pdf-reader/`. Captures and drawings are stored in separate subfolders under `NoteNyang 이미지/`.
 

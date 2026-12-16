@@ -67,6 +67,8 @@ var UI_TEXT = {
   readingTools: ["Reading toolbars", "읽기 도구 막대"],
   showMarkdownToolbar: ["Show Markdown toolbar", "마크다운 도구 막대 표시"],
   showMarkdownToolbarDescription: ["Show heading navigation, note commands, and colors above Markdown notes.", "마크다운 노트 위에 제목 이동, 노트 버튼, 색상 팔레트를 표시합니다."],
+  mobileMarkdownReadingView: ["Open Markdown in Reading view on mobile", "모바일 마크다운 읽기 보기 우선"],
+  mobileMarkdownReadingViewDescription: ["Start existing Markdown notes in Reading view. Switch to Editing view whenever you need to write.", "기존 마크다운 노트를 읽기 보기로 엽니다. 글을 쓸 때는 편집 보기로 전환할 수 있습니다."],
   autoPdfTools: ["Open PDF tools automatically", "PDF 도구 막대 자동 표시"],
   autoPdfToolsDescription: ["Show the advanced toolbar in newly opened PDFs. The command palette can also open the tools manually.", "새로 연 PDF에 도구 막대를 표시합니다. 명령 팔레트로도 직접 열 수 있습니다."],
   showPdfToolsRibbon: ["Show PDF tools in the ribbon", "왼쪽에 PDF 도구 버튼 표시"],
@@ -1141,6 +1143,7 @@ var DEFAULT_SETTINGS = {
   showCardLocation: true,
   showCardDate: true,
   showMarkdownToolbar: true,
+  mobileMarkdownReadingView: true,
   autoPdfTools: true,
   showPdfToolsRibbon: false,
   showPdfCaptureRibbon: false,
@@ -1206,6 +1209,9 @@ var NoteNyangSettingTab = class extends import_obsidian3.PluginSettingTab {
 
     section(t("readingTools"));
     toggle("showMarkdownToolbar", t("showMarkdownToolbar"), t("showMarkdownToolbarDescription"));
+    if (import_obsidian3.Platform.isMobile) {
+      toggle("mobileMarkdownReadingView", t("mobileMarkdownReadingView"), t("mobileMarkdownReadingViewDescription"));
+    }
     toggle("autoPdfTools", t("autoPdfTools"), t("autoPdfToolsDescription"));
     toggle("showPdfToolsRibbon", t("showPdfToolsRibbon"), t("showPdfToolsRibbonDescription"));
     toggle("showPdfCaptureRibbon", t("showCaptureRibbon"), t("showCaptureRibbonDescription", { command: t("commandCapture") }));
@@ -2343,9 +2349,11 @@ class MarkdownTools {
     this.plugin = plugin;
     this.app = plugin.app;
     this.views = new Map();
+    this.mobileOpenedNotes = new WeakMap();
   }
 
   sync() {
+    this.preferMobileReading();
     if (!this.plugin.settings.showMarkdownToolbar) { this.close(); return; }
     const seen = new Set();
     this.app.workspace.iterateAllLeaves(leaf => {
@@ -2359,6 +2367,30 @@ class MarkdownTools {
       this.update(entry);
     });
     for (const [view, entry] of this.views) if (!seen.has(view)) this.detach(view, entry);
+  }
+
+  preferMobileReading() {
+    if (!import_obsidian7.Platform.isMobile || !this.plugin.settings.mobileMarkdownReadingView) return;
+    const leaf = this.app.workspace.activeLeaf;
+    if (!leaf) return;
+    const view = leaf.view;
+    if (leaf.isDeferred) return;
+    if (!(view instanceof import_obsidian7.MarkdownView) || !view.file) {
+      this.mobileOpenedNotes.delete(leaf);
+      return;
+    }
+    const file = view.file;
+    if (this.mobileOpenedNotes.get(leaf) === file) return;
+    const saved = leaf.getViewState();
+    if (saved.type !== "markdown" || saved.state?.file !== file.path) return;
+    // Remember this opening before changing mode so a manual edit stays active
+    // when Obsidian fires layout or focus events for the same tab.
+    this.mobileOpenedNotes.set(leaf, file);
+    if (!file.stat.size || view.getMode() === "preview") return;
+    void leaf.setViewState({
+      ...saved,
+      state: { ...saved.state, mode: "preview" }
+    }, leaf.getEphemeralState()).catch(error => console.error("[NoteNyang]", error));
   }
 
   attach(leaf, view) {
@@ -2391,6 +2423,10 @@ class MarkdownTools {
     entry.list = makeButton("list", "commandOpen", () => this.openPanel(view.file, "annotations"));
     entry.outline = makeButton("list-tree", "markdownOutline", () => this.openPanel(view.file, "outline", leaf));
     entry.add = makeButton("message-square-plus", "addAnnotation", () => this.add(view));
+    entry.colorTrigger = makeButton("chevron-down", "markdownDefaultColor", () => this.showColorMenu(entry));
+    entry.colorTrigger.classList.add("notenyang-md-color-trigger");
+    entry.colorTrigger.setAttribute("aria-haspopup", "menu");
+    entry.colorTrigger.setAttribute("aria-expanded", "false");
     const palette = bar.ownerDocument.createElement("div");
     palette.className = "rp-palette notenyang-toolbar-palette notenyang-md-palette";
     palette.setAttribute("role", "group");
@@ -2438,6 +2474,32 @@ class MarkdownTools {
     node.setAttribute("aria-label", title);
   }
 
+  showColorMenu(entry) {
+    if (entry.colorMenu) {
+      entry.colorMenu.hide();
+      return;
+    }
+    const trigger = entry.colorTrigger;
+    const menu = new import_obsidian7.Menu().setUseNativeMenu(false);
+    const language = uiLanguage(this.plugin.settings);
+    for (const [id, swatch] of entry.colors) {
+      menu.addItem(item => item.setTitle(NOTENYANG_SWATCHES[id][language])
+        .setChecked(swatch.classList.contains("is-active"))
+        .onClick(() => {
+          menu.hide();
+          this.plugin.updateSettings({ markdownDefaultColor: id }).catch(error => console.error("[NoteNyang]", error));
+        }));
+    }
+    menu.onHide(() => {
+      entry.colorMenu = null;
+      trigger.setAttribute("aria-expanded", "false");
+    });
+    entry.colorMenu = menu;
+    trigger.setAttribute("aria-expanded", "true");
+    const { left, right, bottom } = trigger.getBoundingClientRect();
+    menu.showAtPosition({ x: left, y: bottom, width: right - left }, trigger.ownerDocument);
+  }
+
   currentHeading(entry, headings) {
     const { view } = entry;
     if (view.getMode() !== "preview") {
@@ -2466,10 +2528,13 @@ class MarkdownTools {
     this.label(entry.list, "commandOpen");
     this.label(entry.outline, "markdownOutline");
     this.label(entry.add, "addAnnotation");
+    this.label(entry.colorTrigger, "markdownDefaultColor");
+    const { markdownDefaultColor, highlightColor } = this.plugin.settings;
+    const defaultPaletteColor = !markdownDefaultColor && highlightColor === DEFAULT_SETTINGS.highlightColor ? "yellow" : markdownDefaultColor;
+    entry.colorTrigger.style.setProperty("--notenyang-md-picked-color",
+      NOTENYANG_SWATCHES[defaultPaletteColor]?.hex ?? highlightColor);
     for (const [id, button] of entry.colors) {
       const label = NOTENYANG_SWATCHES[id][uiLanguage(this.plugin.settings)];
-      const { markdownDefaultColor, highlightColor } = this.plugin.settings;
-      const defaultPaletteColor = !markdownDefaultColor && highlightColor === DEFAULT_SETTINGS.highlightColor ? "yellow" : markdownDefaultColor;
       const active = defaultPaletteColor === id;
       button.title = label;
       button.setAttribute("aria-label", label);
@@ -2533,6 +2598,7 @@ class MarkdownTools {
   }
 
   detach(view, entry) {
+    entry.colorMenu?.hide();
     entry.stop();
     entry.bar.remove();
     view.contentEl.classList.remove("notenyang-md-toolbar-host");
@@ -3334,7 +3400,7 @@ function createNoteNyangPdfTools(owner) {
   }])));
   const KINDS = Object.freeze({ get highlight() { return LT("형광펜", "Highlight"); }, get note() { return LT("메모", "Note"); }, get capture() { return LT("영역 캡처", "Area capture"); }, get drawing() { return LT("드로잉", "Drawing"); } });
   const EXPORT_FORMATS = Object.freeze({ get callout() { return LT("콜아웃", "Callout"); }, get quote() { return LT("인용문", "Quote"); }, get text() { return LT("원문 + 메모", "Text and note"); }, get link() { return LT("출처 링크", "Source link"); }, get table() { return LT("표", "Table"); } });
-  const DEFAULTS = Object.freeze({ defaultColor: 'yellow', pageOffset: 0, copyFormat: 'callout', mobileSinglePage: true });
+  const DEFAULTS = Object.freeze({ defaultColor: 'yellow', pageOffset: 0, copyFormat: 'callout', mobileSinglePage: false });
   function uid() { return globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`; }
   function hash(text) {
     let a = 2166136261, b = 3339675911;
@@ -3745,7 +3811,6 @@ function createNoteNyangPdfTools(owner) {
         if (event.type === 'pointerdown' || (event.type === 'pointermove' && contact && !this.active && !this.erasing && !this.pans.has(id))) {
           if (event.button !== 0 && !pen) return;
           if (pen && !contact) return;
-          if (!entry?.viewport || !entry.surface) return;
           if (pen) { if (this.active && !this.active.pen) this.endActive(true); this.pans.clear(); this.lastPen = Date.now(); }
           else if (this.active?.pen || Date.now() - (this.lastPen || 0) < 500) return;
           const draw = pen || (event.pointerType === 'touch' && this.input === 'touch') || (event.pointerType === 'mouse' && !this.reader.plugin.isMobile);
@@ -3753,6 +3818,7 @@ function createNoteNyangPdfTools(owner) {
             if (this.active && !this.active.pen) { const previous = this.active; this.endActive(true); this.pans.set(previous.id, previous.last); this.capture(previous.id); }
             this.pans.set(id, { x: event.clientX, y: event.clientY }); this.capture(id); return;
           }
+          if (!entry?.viewport || !entry.surface) return;
           if (this.strokes.length >= 1000 || this.strokes.reduce((n, s) => n + s.points.length, 0) >= 100000) { this.message(LT("드로잉 완료를 눌러 현재 필기를 저장한 뒤 이어서 쓰세요.", "Select Finish drawing to save the current strokes before continuing.")); return; }
           const point = this.point(event, entry); if (!point) return;
           if (erase) {
@@ -3903,7 +3969,7 @@ function createNoteNyangPdfTools(owner) {
         if(!this.plugin.isMobile)return noop;
         let session;
         this.queue=this.queue.catch(()=>{}).then(async()=>{await this.init();const win=this.plugin.app.workspace.containerEl.ownerDocument.defaultView;
-          const attempt={id:C.uid(),mode,file:file.path,bytes:file.stat.size,startedAt:new Date().toISOString(),status:'pending',events:[],...(context?{context}:{}),runtime:{pluginVersion:this.plugin.manifest?.version||'development',userAgent:win.navigator.userAgent,width:win.innerWidth,height:win.innerHeight,pixelRatio:win.devicePixelRatio,isMobile:this.plugin.isMobile,mobileSinglePage:this.plugin.settings.mobileSinglePage!==false,enabledPlugins:[...(this.plugin.app.plugins?.enabledPlugins||[])]}};
+          const attempt={id:C.uid(),mode,file:file.path,bytes:file.stat.size,startedAt:new Date().toISOString(),status:'pending',events:[],...(context?{context}:{}),runtime:{pluginVersion:this.plugin.manifest?.version||'development',userAgent:win.navigator.userAgent,width:win.innerWidth,height:win.innerHeight,pixelRatio:win.devicePixelRatio,isMobile:this.plugin.isMobile,mobileSinglePage:this.plugin.settings.mobileSinglePage===true,enabledPlugins:[...(this.plugin.app.plugins?.enabledPlugins||[])]}};
           this.state.attempts.push(attempt);this.state.attempts=this.state.attempts.slice(-4);session=new Session(this,attempt);await this.save();
         });
         try{await this.queue;return session||noop;}catch(error){console.warn(LT("[NoteNyang PDF] 진단 기록을 저장하지 못했습니다.", "[NoteNyang PDF] Could not save diagnostic log."),error);return noop;}
@@ -3968,7 +4034,7 @@ function createNoteNyangPdfTools(owner) {
         if(event.pointerType!=='touch')return false;
         const r=this.reader,now=Date.now(),id=event.pointerId;
         if(event.type==='pointerdown'){
-          if(r.closed||!r.scroller.contains(event.target)||event.target.closest?.('button,input,select,textarea,a,summary,[contenteditable="true"]'))return false;
+          if(r.closed||r.mode==='read'||!r.scroller.contains(event.target)||event.target.closest?.('button,input,select,textarea,a,summary,[contenteditable="true"]'))return false;
           if(r.ink?.active?.pen||r.ink?.erasing?.pen){this.cancelTap();return false;}
           const multi=this.pointers.size>0;
           if(multi){this.cancelTap();for(const p of this.pointers.values()){p.multi=true;if(p.reserved&&p.draw&&!p.forwarded){r.ink?.pointer(p.start);p.forwarded=true;}}}
@@ -4838,7 +4904,7 @@ function createNoteNyangPdfTools(owner) {
         control.setValue(this.settings.defaultColor).onChange(value => configure("defaultColor", value));
       });
       new Setting(containerEl).setName(t("pdfToolsMobile")).addToggle(control =>
-        control.setValue(this.settings.mobileSinglePage !== false).onChange(value => configure("mobileSinglePage", value))
+        control.setValue(this.settings.mobileSinglePage === true).onChange(value => configure("mobileSinglePage", value))
       );
       new Setting(containerEl).setName(t("pdfToolsDiagnostics")).setDesc(t("pdfToolsDiagnosticsInfo")).addToggle(control =>
         control.setValue(this.settings.debugLogging === true).onChange(value => configure("debugLogging", value))
@@ -6318,7 +6384,7 @@ function createNoteNyangPdfTools(owner) {
   const ReaderSurface = Base => class extends Base {
     get lowMemory() { return this.plugin.isMobile && ((this.file?.stat.size || 0) >= 24 * 1024 * 1024 || (this.pdf?.numPages || 0) >= 400); }
     constructor(leaf, plugin) {
-      super(leaf); this.plugin = plugin; this.pageNumber = 1; this.zoom = 'fit'; this.rotation = 0; this.crop = 0; this.mode = plugin.isMobile ? 'gesture' : 'read'; this.color = plugin.settings.defaultColor; this.pages = new Map(); this.epoch = 0; this.loadEpoch = 0; this.renderQueue = new Set(); this.visible = new Set(); this.ready = Promise.resolve(); this.closed = false;
+      super(leaf); this.plugin = plugin; this.pageNumber = 1; this.zoom = 'fit'; this.rotation = 0; this.crop = 0; this.mode = 'read'; this.color = plugin.settings.defaultColor; this.pages = new Map(); this.epoch = 0; this.loadEpoch = 0; this.renderQueue = new Set(); this.visible = new Set(); this.ready = Promise.resolve(); this.closed = false;
     }
     getViewType() { return 'notenyang-pdf-surface'; }
     canAcceptExtension(extension) { return extension.toLowerCase() === 'pdf'; }
@@ -6385,9 +6451,9 @@ function createNoteNyangPdfTools(owner) {
         for (const [node, icon, label] of [[previousButton, 'chevron-left', LT("이전 페이지", "Previous page")], [nextButton, 'chevron-right', LT("다음 페이지", "Next page")], [searchButton, 'search', LT("검색", "Search")], [moreButton, 'ellipsis', LT("더보기", "More")]]) { node.replaceChildren(); node.classList.add('rp-icon-button'); node.title = label; node.setAttribute('aria-label', label); setIcon(node, icon); }
         this.pageInput.type = 'text'; this.pageInput.inputMode = 'numeric'; this.pageInput.pattern = '[0-9]*';
         this.mobileToolbar = el(this.contentEl, 'div', 'rp-mobile-toolbar'); this.mobileToolbar.setAttribute('aria-label', LT("PDF 터치 도구", "PDF touch tools")); this.mobileModeButtons = new Map();
-        for (const [mode, icon, label] of [['read', 'book-open', LT("읽기", "Read")], ['gesture', 'highlighter', LT("제스처 선택", "Touch selection")], ['draw', 'pencil', LT("드로잉", "Drawing")], ['note', 'message-square-plus', LT("메모지 붙이기", "Place a note")]]) { const node = iconButton(this.mobileToolbar, icon, label, () => this.setMode(mode)); this.mobileModeButtons.set(mode, node); node.classList.toggle('is-active', mode === this.mode); node.setAttribute('aria-pressed', String(mode === this.mode)); }
-        iconButton(this.mobileToolbar, 'list', LT("노트 목록", "Note list"), () => this.plugin.toggleList());
-        iconButton(this.mobileToolbar, 'list-tree', LT("목차", "Outline"), () => this.plugin.showSidebar('outline'));
+        for (const [mode, icon, label] of [['read', 'hand', LT("읽기·이동", "Read and pan")], ['draw', 'pencil', LT("드로잉", "Drawing")]]) { const node = iconButton(this.mobileToolbar, icon, label, () => this.setMode(mode)); this.mobileModeButtons.set(mode, node); node.classList.toggle('is-active', mode === this.mode); node.setAttribute('aria-pressed', String(mode === this.mode)); }
+        this.mobileFocus = iconButton(this.toolbar, 'maximize-2', LT("도구 모음 접기", "Collapse toolbar"), () => this.toggleFocus(), 'rp-mobile-focus');
+        this.toolbar.insertBefore(this.mobileFocus, moreButton);
       }
       this.buildInkToolbar();
       this.exitFocus = button(this.contentEl, LT("도구 모음 표시", "Show toolbar"), () => this.toggleFocus(), 'rp-exit-focus');
@@ -6478,7 +6544,7 @@ function createNoteNyangPdfTools(owner) {
       const touchGuard = event => {
         const changed = Array.from(event.changedTouches || []), active = Array.from(event.touches || []);
         const owned = changed.some(touch => touches.has(touch.identifier)) || active.some(touch => touches.has(touch.identifier));
-        if (!owned && !((customMode() || this.mobileActions?.ownsTouch()) && inside(event.target))) return;
+        if (!owned && !((customMode() || (this.mode !== 'read' && this.mobileActions?.ownsTouch())) && inside(event.target))) return;
         if (event.type === 'touchstart') for (const touch of changed) touches.add(touch.identifier);
         if (event.cancelable) event.preventDefault();
         event.stopImmediatePropagation();
@@ -6768,7 +6834,7 @@ function createNoteNyangPdfTools(owner) {
       const summary = el(this.inkSettings, 'summary', 'rp-button rp-icon-button'); summary.setAttribute('role', 'button'); summary.setAttribute('aria-label', LT("드로잉 설정", "Drawing settings")); summary.title = LT("드로잉 설정", "Drawing settings"); setIcon(summary, 'sliders-horizontal');
       const panel = el(this.inkSettings, 'div', 'rp-ink-options');
       const field = (text, entries, initial, action, label) => { const row = el(panel, 'label', 'rp-ink-option'); el(row, 'span', '', text); const node = select(row, entries, initial, action); node.setAttribute('aria-label', label); return node; };
-      field(LT("입력", "Input"), [['pen', this.plugin.isMobile ? LT("펜만", "Pen only") : LT("마우스·펜", "Mouse and pen")], ['touch', LT("손가락도", "Include touch")]], 'pen', value => { if (this.ink) { this.ink.endActive(true); this.ink.endErase(true); this.ink.input = value; } }, LT("드로잉 입력", "Drawing input"));
+      field(LT("입력", "Input"), [['pen', this.plugin.isMobile ? LT("손가락은 이동", "Finger pans") : LT("마우스·펜", "Mouse and pen")], ['touch', LT("손가락도 필기", "Finger draws")]], 'pen', value => { if (this.ink) { this.ink.endActive(true); this.ink.endErase(true); this.ink.input = value; } }, LT("드로잉 입력", "Drawing input"));
       field(LT("묶기 간격", "Grouping distance"), [['10', LT("좁게", "Narrow")], ['18', LT("보통", "Medium")], ['32', LT("넓게", "Wide")]], '18', value => { if (this.ink) this.ink.gap = Number(value); }, LT("드로잉 묶기 간격", "Stroke grouping distance"));
       const toggle = el(panel, 'label', 'rp-ink-option'); el(toggle, 'span', '', LT("펜 버튼으로 지우개", "Erase with pen button")); this.inkPenButton = el(toggle, 'input'); this.inkPenButton.type = 'checkbox'; this.inkPenButton.checked = true; this.inkPenButton.setAttribute('aria-label', LT("펜 버튼으로 지우개", "Erase with pen button")); this.inkPenButton.addEventListener('change', () => { if (this.ink) { this.ink.penButton = this.inkPenButton.checked; this.ink.syncTool(); } });
       el(panel, 'p', 'rp-ink-hint', LT("지우개는 닿은 획을 지웁니다. 지원되는 펜 버튼을 누르는 동안에도 사용할 수 있습니다.", "The eraser removes whole strokes. Hold a supported pen button to erase temporarily."));
@@ -6793,7 +6859,7 @@ function createNoteNyangPdfTools(owner) {
       this.hideTooltip(); this.clearTextPreview(this.plugin.isMobile && ['gesture', 'highlight', 'capture', 'draw'].includes(this.mode));
       if (this.mode === 'draw') { this.ink.syncTool(); this.ink.render(); } else this.ink?.cursor?.remove();
       if (this.status) this.status.textContent = extracting ? LT("드로잉 저장됨 · 노트 목록에서 그림·메모·원문 링크 사용", "Drawing saved · Find the image, note, and source link in the note list.") : {
-        read: this.plugin.isMobile ? LT("길게 눌러 기본 복사 메뉴 · 형광펜은 제스처 선택 도구 사용", "Press and hold to copy text. Use touch selection to highlight.") : LT("텍스트 선택 → 우클릭 → NoteNyang 노트 추가", "Select text, then right-click and choose Add NoteNyang note."),
+        read: this.plugin.isMobile ? LT("한 손가락으로 화면 이동 · 길게 눌러 텍스트 선택", "Pan with one finger. Press and hold to select text.") : LT("텍스트 선택 → 우클릭 → NoteNyang 노트 추가", "Select text, then right-click and choose Add NoteNyang note."),
         gesture: LT("글자·밑줄을 드래그해 선택 · 빈 곳 또는 두 손가락으로 화면 이동", "Drag across text to select it. Pan with two fingers or drag an empty area."),
         highlight: LT("텍스트를 선택한 뒤 NoteNyang 노트 추가를 선택하세요.", "Select text, then choose Add NoteNyang note."),
         note: LT("메모지를 붙일 위치를 누르세요.", "Tap where you want to place the note."), capture: LT("캡처할 사각 영역을 드래그하세요. 읽기 도구로 돌아갈 수 있습니다.", "Drag a rectangle to capture it. Switch back to Read when finished."),
@@ -6859,7 +6925,14 @@ function createNoteNyangPdfTools(owner) {
       }, 800);
     }
     hideTooltip() { clearTimeout(this.tooltipTimer); clearTimeout(this.popoverCloseTimer); this.annotationPopup?.close(); }
-    toggleFocus() { this.contentEl.classList.toggle('rp-focus'); this.resized(); }
+    async toggleFocus() {
+      if (this.plugin.isMobile && !this.contentEl.classList.contains('rp-focus') && this.mode !== 'read') {
+        await this.setMode('read');
+      }
+      if (this.closed) return;
+      this.contentEl.classList.toggle('rp-focus');
+      this.resized();
+    }
     moreMenu(event) {
       const menu = new Menu();
       if(this.isNative){
@@ -6886,7 +6959,7 @@ function createNoteNyangPdfTools(owner) {
         menu.addItem(item=>item.setTitle(LT("노트 목록", "Note list")).setIcon('list').onClick(()=>this.plugin.toggleList()));
         menu.addSeparator();
       }
-      menu.addItem(item => item.setTitle(LT("집중 읽기 전환", "Toggle focus reading")).onClick(() => this.toggleFocus()));
+      menu.addItem(item => item.setTitle(LT("집중 읽기 전환", "Toggle focus reading")).onClick(() => this.toggleFocus().catch(report)));
       menu.addItem(item => item.setTitle(LT("오른쪽으로 90° 회전", "Rotate 90° clockwise")).onClick(() => { this.rotation = (this.rotation + 90) % 360; if(this.firstViewport)this.firstViewport = { width: this.firstViewport.height, height: this.firstViewport.width }; this.reflow(); }));
       for (const amount of [0, 0.05, 0.1]) menu.addItem(item => item.setTitle(`${LT("페이지 가장자리 ", "Crop page margins by ")}${amount * 100}${LT("% 자르기", "%")}${this.crop === amount ? ' ✓' : ''}`).onClick(() => { this.crop = amount; this.reflow(); }));
       menu.addSeparator();
@@ -7017,12 +7090,14 @@ function createNoteNyangPdfTools(owner) {
         await b.engine.firstPagePromise;
         if(this.closed||!this.plugin.running)return;
         const initialPage=C.pdfPageFromState(this.isEmbedded?this.host.subpath:this.leaf.getEphemeralState?.())||b.engine.currentPageNumber||1;
-        this.build();this.contentEl.classList.add('rp-native-reader', 'rp-native-show-toolbar');
+        this.build();
+        this.contentEl.classList.add('rp-native-reader');
+        this.contentEl.classList.toggle('rp-native-show-toolbar', !this.plugin.isMobile);
         // The complete native viewer (including its toolbar/sidebar) stays intact.
         // Core toolbars can omit navigation in PAGE mode. Keep an explicit,
         // accessible page navigator even when the native toolbar is collapsed.
         const nativeButtons=this.plugin.isMobile?[LT("이전 페이지", "Previous page"),LT("다음 페이지", "Next page"),LT("더보기", "More")]:[LT("이전 페이지", "Previous page"),LT("다음 페이지", "Next page"),LT("노트 목록", "Note list"),LT("목차", "Outline"),LT("더보기", "More")];
-        for(const node of [...this.toolbar.children])node.hidden=node!==this.pageInput&&node!==this.pageCount&&node!==this.captureButton&&!nativeButtons.includes(node.getAttribute('aria-label'));
+        for(const node of [...this.toolbar.children])node.hidden=node!==this.pageInput&&node!==this.pageCount&&node!==this.captureButton&&node!==this.mobileFocus&&!nativeButtons.includes(node.getAttribute('aria-label'));
         this.toolbar.classList.add('rp-native-extra','rp-native-navigation');
         this.toolbar.classList.add('rp-compact-bar');
         // Keep the workspace title; put navigation and annotation tools together.
@@ -7030,7 +7105,7 @@ function createNoteNyangPdfTools(owner) {
         const tools=this.mobileToolbar||this.contentEl.querySelector('.rp-desktop-tools');
         if(tools)this.toolbar.insertBefore(tools,this.toolbar.lastElementChild);
         if (!this.plugin.isMobile) this.toolbar.append(this.palette);
-        this.zoomSelect.hidden=false;this.zoomSelect.classList.add("rp-pdf-zoom");this.zoomSelect.setAttribute('aria-label',LT("PDF 확대", "PDF zoom"));
+        this.zoomSelect.hidden=this.plugin.isMobile;this.zoomSelect.classList.add("rp-pdf-zoom");this.zoomSelect.setAttribute('aria-label',LT("PDF 확대", "PDF zoom"));
         this.status.setAttribute('role','status');this.status.setAttribute('aria-live','polite');
         this.previousPageButton=this.toolbar.querySelector(LT("[aria-label=\"이전 페이지\"]", "[aria-label=\"Previous page\"]"));
         this.nextPageButton=this.toolbar.querySelector(LT("[aria-label=\"다음 페이지\"]", "[aria-label=\"Next page\"]"));
@@ -7040,14 +7115,17 @@ function createNoteNyangPdfTools(owner) {
         this.pageCount.textContent=`/ ${this.pdf.numPages}`;this.pageInput.max=String(this.pdf.numPages);
         this.ink=new Ink.Session(this);this.zoom=String(b.engine.currentScaleValue||'page-width');this.requestedZoom=this.zoom;this.rotation=b.engine.pagesRotation||0;this.requestedRotation=this.rotation;this.applyLayout();
         const schedule=()=>this.scheduleSync();
-        for(const name of ['pagerendered','textlayerrendered','scalechanging','rotationchanging','pagesloaded','pagechanging']){
+        for(const name of ['pagerendered','textlayerrendered','scalechanging','rotationchanging','pagesloaded']){
           const listener=event=>{if(name==='textlayerrendered'){const entry=this.pages.get(event.pageNumber);if(entry)entry.textGeometry=null;}schedule();};
           b.bus?.on(name,listener);this.nativeStops.push(()=>b.bus?.off(name,listener));
         }
         this.nativeObserver=new this.contentEl.ownerDocument.defaultView.MutationObserver(records=>{
           if(records.some(record=>![...record.addedNodes,...record.removedNodes].every(node=>node.nodeType===1&&(node.classList.contains('rp-marks')||node.classList.contains('rp-ink-preview')||isPdfSelectionMarker(node))||node.parentElement?.closest('.rp-marks,.rp-ink-preview,.rp-text-selection-preview'))))schedule();
         });
-        this.nativeObserver.observe(b.viewer,{childList:true,subtree:true});
+        // The render events cover canvas and text-layer changes on viewers
+        // with a page cache. Observe page reparenting without watching every glyph.
+        const tracksRenderedPages = this.plugin.isMobile && typeof b.engine.getCachedPageViews === 'function';
+        this.nativeObserver.observe(b.viewer,{childList:true,subtree:!tracksRenderedPages});
         this.nativeStops.push(paintNativeTextSelection(this));
         this.listen(this.scroller, "keydown", event => {
           if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "c" || !this.preciseRange) return;
@@ -7081,11 +7159,16 @@ function createNoteNyangPdfTools(owner) {
         await this.loadTrace?.step('native:attached',{pages:this.pdf.numPages,page:this.pageNumber,singlePage:this.singlePage,renderedPages:this.pages.size});
         await this.loadTrace?.finish('complete');
       }
-      applyLayout(){
-        const v=this.nativeBinding.engine;
-        const preference=this.plugin.settings.pdfLayouts?.[this.docId];
-        const mode=preference==='single'?3:preference==='continuous'?0:this.plugin.isMobile&&this.lowMemory?(this.plugin.settings.mobileSinglePage!==false?3:0):null;
-        if(mode!==null){if(this.originalScrollMode===undefined)this.originalScrollMode=v.scrollMode;if(v.scrollMode!==mode)v.scrollMode=mode;}
+      applyLayout() {
+        const engine = this.nativeBinding.engine;
+        const settings = this.plugin.settings;
+        const preference = settings.pdfLayouts?.[this.docId];
+        if (!this.plugin.isMobile && preference !== 'single' && preference !== 'continuous') return;
+        const single = preference === 'single' ||
+          (preference !== 'continuous' && this.lowMemory && settings.mobileSinglePage === true);
+        const mode = single ? 3 : 0; // PDF.js PAGE / VERTICAL scroll mode
+        if (this.originalScrollMode === undefined) this.originalScrollMode = engine.scrollMode;
+        if (engine.scrollMode !== mode) engine.scrollMode = mode;
       }
       async setLayout(single){
         this.mobileActions?.cancelTap();this.cancelTextGesture();this.hideTooltip();this.ink?.endActive();this.ink?.endErase();await this.ink?.flush();
@@ -7097,13 +7180,22 @@ function createNoteNyangPdfTools(owner) {
         this.status.textContent=single?LT("한 쪽씩 보기", "Single-page view"):LT("이어서 보기", "Continuous view");
       }
       scheduleSync(){if(this.closed||this.nativeSyncTimer)return;this.nativeSyncTimer=setTimeout(()=>{this.nativeSyncTimer=null;this.syncPages();this.updateCurrentPage();},35);}
+      renderedPageCandidates() {
+        const { engine, viewer } = this.nativeBinding;
+        if (this.plugin.isMobile && typeof engine.getCachedPageViews === 'function') {
+          const views = new Set(engine.getCachedPageViews());
+          views.add(engine.getPageView?.((engine.currentPageNumber || 1) - 1));
+          return Array.from(views, view => view?.div).filter(page => page && viewer.contains(page));
+        }
+        return viewer.querySelectorAll('.page[data-page-number]');
+      }
       syncPages(){
         if(this.closed||!this.pdf||!this.ink)return;
         if(this.pendingNativePage&&this.canRender()){const page=this.pendingNativePage;this.pendingNativePage=null;this.goToPage(page);}
         const v=this.nativeBinding.engine,seen=new Set();this.rotation=v.pagesRotation||0;
         // Use the native viewer's currently rendered pages, never request pages
         // or construct our own page slots to fill its placeholders.
-        for(const page of this.nativeBinding.viewer.querySelectorAll('.page[data-page-number]')){
+        for(const page of this.renderedPageCandidates()){
           const number=Number(page.dataset.pageNumber),pv=v.getPageView?.(number-1)||v._pages?.[number-1];
           const canvas=pv?.canvas||page.querySelector('.canvasWrapper canvas,canvas');
           if(!pv?.pdfPage||!pv.viewport||!canvas?.width||!canvas.height)continue;
@@ -7139,11 +7231,14 @@ function createNoteNyangPdfTools(owner) {
         if(!this.pdf)return;this.applyLayout();const v=this.nativeBinding.engine;
         if(this.requestedZoom!==this.zoom){this.requestedZoom=this.zoom;v.currentScaleValue=this.zoom==='fit'?'page-width':this.zoom;}
         if(this.requestedRotation!==this.rotation){this.requestedRotation=this.rotation;v.pagesRotation=this.rotation;}
-        this.nativeBinding.viewer.style.setProperty('--rp-native-crop',`${this.crop*100}%`);
+        if (this.crop) this.nativeBinding.viewer.style.setProperty('--rp-native-clip', `inset(${this.crop * 100}%)`);
+        else this.nativeBinding.viewer.style.removeProperty('--rp-native-clip');
         this.scheduleSync();
       }
       updateCurrentPage(){
         if(!this.pdf)return;this.pageNumber=this.nativeBinding.engine.currentPageNumber||1;
+        if (this.pageNumber === this.lastPublishedNativePage) return;
+        this.lastPublishedNativePage = this.pageNumber;
         if(this.pageInput&&this.contentEl.ownerDocument.activeElement!==this.pageInput)this.pageInput.value=String(this.pageNumber);
         if(this.previousPageButton)this.previousPageButton.disabled=this.pageNumber<=1;
         if(this.nextPageButton)this.nextPageButton.disabled=this.pageNumber>=this.pdf.numPages;
@@ -7152,7 +7247,7 @@ function createNoteNyangPdfTools(owner) {
       goToPage(number){
         if(!this.pdf)return;const page=Math.max(1,Math.min(this.pdf.numPages,Math.floor(number)||1));
         const v=this.nativeBinding.engine;v.currentPageNumber=page;
-        v.scrollPageIntoView?.({pageNumber:page});this.pageNumber=page;this.pageInput.value=String(page);this.scheduleSync();this.plugin.publishPage(this);
+        v.scrollPageIntoView?.({pageNumber:page});this.pageNumber=page;this.pageInput.value=String(page);this.scheduleSync();
         this.updateCurrentPage();
       }
       async ensureLayout(){
@@ -7188,7 +7283,7 @@ function createNoteNyangPdfTools(owner) {
         this.removeGestureIsolation?.();
         this.resizeObserver?.disconnect();this.resized?.cancel();this.unsubscribe?.();this.hideTooltip();
         try{await this.ink?.dispose();}catch(error){report(error);}
-        this.resetPages();this.nativeBinding.viewer.style.removeProperty('--rp-native-crop');
+        this.resetPages();this.nativeBinding.viewer.style.removeProperty('--rp-native-clip');
         if(this.originalScrollMode!==undefined&&!this.nativeBinding.child.unloaded)this.nativeBinding.engine.scrollMode=this.originalScrollMode;
         for(const [name,value]of Object.entries(this.originalScrollerAttributes))if(value===null)this.scroller?.removeAttribute(name);else this.scroller?.setAttribute(name,value);
         // Restore the native DOM instead of detaching its leaf or destroying PDF.js.

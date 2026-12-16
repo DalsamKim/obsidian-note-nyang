@@ -960,9 +960,18 @@ Source: https://github.com/mozilla/pdf.js
 /* Native PDF view: do not impose our renderer's page/text/canvas geometry. */
 .rp-native-holder { height:100%; min-height:0; display:flex; flex-direction:column; }
 .rp-native-holder > .rp-native-reader { flex:1 1 0; }
+/* Obsidian reserves the phone header on every .view-content descendant. */
+.is-phone .mod-root .workspace-leaf-content .rp-native-holder .view-content {
+  margin-block-start:0;
+}
+.is-phone .mod-root .workspace-leaf-content[data-type="pdf"] > .rp-native-holder {
+  flex:1 1 0;
+  height:auto;
+  margin-block-start:var(--view-top-spacing, 0px);
+}
 .rp-native-reader > .pdf-container, .rp-native-reader > .view-content, .rp-native-reader > .rp-native-root { flex:1 1 0; min-height:80px; height:auto; position:relative; }
 .rp-native-reader .rp-native-extra { min-height:0; padding:2px 8px; justify-content:flex-end; }
-.rp-native-reader .pdfViewer > .page { clip-path:inset(var(--rp-native-crop,0%)); }
+.rp-native-reader .pdfViewer > .page { clip-path:var(--rp-native-clip, none); }
 .rp-native-reader .rp-marks { z-index:8; }
 .rp-native-reader .rp-ink-preview { z-index:9; }
 .rp-native-reader .rp-selection-box, .rp-native-reader .rp-text-selection-preview { z-index:10; }
@@ -985,6 +994,19 @@ Source: https://github.com/mozilla/pdf.js
 .rp-native-reader .rp-compact-bar .rp-desktop-tools .rp-palette { gap:3px; padding:0 5px; }
 .rp-native-reader.rp-mobile .rp-compact-bar .rp-mobile-toolbar { gap:1px; justify-content:flex-end; }
 .rp-native-reader.rp-mobile .rp-compact-bar .rp-mobile-toolbar > .rp-button { width:32px; min-width:32px; height:32px; min-height:32px; padding:4px; }
+.rp-native-reader.rp-mobile .rp-native-extra.rp-native-navigation.rp-compact-bar { box-sizing:border-box; gap:2px; height:40px; min-height:40px; padding-inline:4px; }
+.rp-native-reader.rp-mobile .rp-compact-bar .rp-mobile-toolbar { flex:1 0 65px; }
+.rp-native-reader.rp-mobile[data-mode="read"] .pdf-viewer-container { touch-action:manipulation; }
+.rp-native-reader.rp-mobile:not(.rp-native-show-toolbar) .pdf-viewer-container,
+.rp-native-reader.rp-mobile.rp-focus .pdf-viewer-container { inset-block-start:0; }
+.rp-native-reader.rp-mobile :is(.pdf-container, .pdf-content-container) { min-width:0; }
+.rp-native-reader.rp-mobile:has(.pdf-findbar.mod-hidden) .pdf-viewer-container { margin-block-start:0; }
+.rp-native-reader.rp-mobile .pdfViewer .page.loading:not([data-loaded="true"]) {
+  --page-bg-color:var(--background-secondary);
+}
+.rp-native-reader.rp-mobile.rp-focus .pdf-toolbar,
+.rp-native-reader.rp-mobile.rp-focus > .rp-native-extra.rp-native-navigation.rp-compact-bar { display:none !important; }
+.rp-native-reader.rp-mobile .rp-exit-focus { top:6px; right:6px; }
 .rp-native-reader.rp-focus .rp-native-navigation { display:flex; }
 .rp-native-reader.rp-focus .rp-compact-bar > .rp-mobile-toolbar,
 .rp-native-reader.rp-focus .rp-compact-bar > .rp-desktop-tools { visibility:hidden; }
@@ -1004,11 +1026,13 @@ Source: https://github.com/mozilla/pdf.js
   .rp-compact-bar > :is([aria-label="PDF 확대"],[aria-label="PDF zoom"]) { display:none; }
 }
 @container rp-tools (max-width: 520px) {
-  .rp-compact-bar .rp-mobile-toolbar > :is(:is([aria-label="읽기"],[aria-label="Read"]),:is([aria-label="메모지 붙이기"],[aria-label="Place a note"]),:is([aria-label="목차"],[aria-label="Outline"])) { display:none; }
   .rp-compact-bar .rp-desktop-tools > .rp-drawing-entry { display:none; }
 }
 @container rp-tools (max-width: 420px) {
   .rp-compact-bar > .rp-desktop-tools { display:none !important; }
+}
+@container rp-tools (max-width: 360px) {
+  .rp-native-reader.rp-mobile .rp-compact-bar > .rp-capture-entry { display:none; }
 }
 
 /* Offline feature guide inside the settings tab. */
@@ -1431,6 +1455,68 @@ Source: https://github.com/mozilla/pdf.js
   min-width: 20px;
   height: 20px;
   min-height: 20px;
+}
+
+/* Keep the Markdown toolbar outside the floating phone header's hit area.
+   Its content scroller then only needs the usual paragraph inset. */
+.is-phone:is(.is-floating-nav, .auto-full-screen) .mod-root .notenyang-md-toolbar-host > .notenyang-md-toolbar {
+  margin-block-start: max(0px, calc(var(--view-top-spacing-markdown, 0px) - var(--size-4-2, 8px)));
+}
+
+.is-phone.is-hidden-nav:is(.is-floating-nav, .auto-full-screen) .mod-root .notenyang-md-toolbar-host > .notenyang-md-toolbar {
+  margin-block-start: max(var(--safe-area-inset-top, 0px), var(--view-header-height, 0px));
+}
+
+.is-phone:is(.is-floating-nav, .auto-full-screen) .mod-root .notenyang-md-toolbar-host > :is(.markdown-source-view, .markdown-reading-view) {
+  --view-top-spacing-markdown: var(--size-4-2, 8px);
+}
+
+.notenyang-md-toolbar > .notenyang-md-color-trigger {
+  display: none;
+}
+
+.is-phone .notenyang-md-toolbar {
+  flex-wrap: nowrap;
+  gap: 2px;
+  padding: 2px 4px;
+}
+
+.is-phone .notenyang-md-toolbar .notenyang-md-icon {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 10px;
+  touch-action: manipulation;
+  color: var(--text-normal);
+}
+
+.is-phone .notenyang-md-toolbar > .notenyang-toolbar-palette {
+  display: none;
+}
+
+.is-phone .notenyang-md-toolbar > .notenyang-md-color-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 52px;
+  min-width: 52px;
+  padding: 5px;
+  margin-inline-start: auto;
+}
+
+.is-phone .notenyang-md-color-trigger::before {
+  content: "";
+  flex: 0 0 18px;
+  height: 18px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 50%;
+  background: var(--notenyang-md-picked-color, var(--interactive-accent));
+}
+
+.is-phone .notenyang-md-color-trigger svg {
+  width: 14px;
+  height: 14px;
 }
 
 @container rp-tools (max-width: 560px) {
